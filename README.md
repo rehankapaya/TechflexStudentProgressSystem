@@ -48,6 +48,8 @@ Set these variables in the Netlify site environment (Functions runtime; never pr
 | `PORTAL_FIREBASE_SERVICE_ACCOUNT_JSON` | JSON for a service account belonging to `techflexmanagementsystem`, used by the server function to access the portal RTDB |
 | `PORTAL_FIREBASE_DATABASE_URL` | `https://techflexmanagementsystem-default-rtdb.firebaseio.com/` |
 
+The `VITE_FIREBASE_*` values are public client config and are bundled into the browser code, so `netlify.toml` lists them in `SECRETS_SCAN_OMIT_KEYS`. Netlify would otherwise fail the build when they are marked as secret. Do not add service-account variables to that list; mark those as secret in Netlify so scanning protects them.
+
 Use separate project credentials. Protect and rotate both private keys; the function validates their project IDs and the portal database URL. The Pulse service account must not be used for portal data, and portal credentials must never be shipped in frontend environment variables. The function code contains no RTDB write operation. Deploy the portal's existing RTDB security rules independently; this change does not modify production Firebase rules.
 
 For local function testing, install/use the Netlify CLI (`npm install --global netlify-cli`) and run `npx netlify dev`; it serves the Vite site and Netlify Functions together. `npm run dev` alone serves the frontend but does not emulate Netlify Functions. Run automated unit tests with `npm test`, lint with `npm run lint`, and the frontend production build with `npm run build`.
