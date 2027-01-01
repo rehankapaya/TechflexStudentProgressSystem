@@ -1,0 +1,34 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function activeAdmin() {
+      return signedIn() && (
+        request.auth.token.admin == true ||
+        (
+          exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+          get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin' &&
+          get(/databases/$(database)/documents/users/$(request.auth.uid)).data.isActive == true
+        )
+      );
+    }
+
+    match /users/{userId} {
+      allow get: if signedIn() && (request.auth.uid == userId || activeAdmin());
+      allow list: if activeAdmin();
+      allow create, update: if activeAdmin()
+        && request.resource.data.role in ['admin', 'instructor']
+        && request.resource.data.isActive is bool;
+      allow delete: if activeAdmin();
+    }
+
+    // Default deny. No student, course, batch, assessment, or report collections
+    // are client-readable until a future phase adds narrowly scoped rules.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
