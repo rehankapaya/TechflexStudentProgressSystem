@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createStudentsHandler, HttpError } from './students-handler.mjs'
+import { createStudentsHandler, HttpError } from '../netlify/functions-shared/students-handler.mjs'
 
 const validRequest = {
   httpMethod: 'GET',

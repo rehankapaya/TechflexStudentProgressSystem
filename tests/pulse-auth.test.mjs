@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createPulseAuthorizer } from './pulse-auth.mjs'
+import { createPulseAuthorizer } from '../netlify/functions-shared/pulse-auth.mjs'
 
 test('authorizes active admins and instructors from their verified Firestore profiles', async () => {
   for (const role of ['admin', 'instructor']) {

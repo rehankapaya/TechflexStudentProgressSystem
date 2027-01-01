@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { handler } from './students.mjs'
+import { handler } from '../netlify/functions/students.mjs'
 
 test('deployed function handler enforces GET and Pulse bearer token presence', async () => {
   const methodResponse = await handler({ httpMethod: 'POST', headers: {} })

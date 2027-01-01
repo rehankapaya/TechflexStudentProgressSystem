@@ -3,7 +3,7 @@ import { AlertTriangle, RefreshCw, Search, Users } from 'lucide-react'
 import PageHeader from '../components/common/PageHeader'
 import Loading from '../components/common/Loading'
 import { fetchStudents } from '../services/studentService'
-import { isEligibleForProgressTracking } from '../../netlify/functions/_shared/student-data.mjs'
+import { isEligibleForProgressTracking } from '../../netlify/functions-shared/student-data.mjs'
 
 function display(value) {
   return value === null || value === undefined || value === '' ? '—' : value

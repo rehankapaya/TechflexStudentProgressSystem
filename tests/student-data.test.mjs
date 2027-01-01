@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { isEligibleForProgressTracking, projectStudents, readPortalStudents } from './student-data.mjs'
+import { isEligibleForProgressTracking, projectStudents, readPortalStudents } from '../netlify/functions-shared/student-data.mjs'
 
 test('projects only approved student and enrollment fields while preserving source keys', () => {
   const result = projectStudents({
