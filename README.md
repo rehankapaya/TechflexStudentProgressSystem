@@ -4,7 +4,7 @@ Student Progress & Performance System for TechFlex Institute. Phase 1 provides t
 
 ## Requirements
 
-- Node.js 20.19+ or 22.12+ (required by the current Vite toolchain)
+- Node.js 24.12.0+ (required by the current Firebase SDK dependency engine range)
 - A separate Firebase project with project ID `techflex-pulse`
 
 ## Install and run
@@ -21,13 +21,38 @@ The local environment is not checked into source control. The Firebase web API k
 
 There is no public registration flow. An administrator provisions an Authentication account in the Firebase Console or a trusted server, then creates `users/{authUid}` in Firestore with `name`, `email`, `role` (`admin` or `instructor`), `isActive: true`, and a server-generated `createdAt` timestamp. For linked instructors, `sourcePortalUid` may be included. The document ID must be the Firebase Authentication UID.
 
-Firestore rules allow users to read their own profile and allow active admins (or an administrator custom claim) to manage user documents. Users cannot write their own profiles. The browser role gate improves UX only; it is not a substitute for server-side authorization. Firebase Admin SDK credentials must only exist in a trusted server environment. When automated provisioning is introduced, validate the caller's custom claims on a Cloud Function/server before creating Auth users or changing roles. The Admin SDK bypasses Firestore rules, so server endpoints need their own authorization checks.
+Firestore rules allow users to read their own profile and allow active admins (including users with an administrator custom claim and an active profile) to manage user documents. Users cannot write their own profiles. The browser role gate improves UX only; it is not a substitute for server-side authorization. Firebase Admin SDK credentials must only exist in a trusted server environment. When automated provisioning is introduced, validate the caller's custom claims on a Cloud Function/server before creating Auth users or changing roles. The Admin SDK bypasses Firestore rules, so server endpoints need their own authorization checks.
 
 Admin and instructor roles are stored in the Firestore profile for Phase 1. Firebase custom claims can be added later; rules already recognize the `admin` custom claim. Instructors can access Dashboard, Students, Courses, Batches, Weekly Assessments, and Progress Reports. Report History and Settings are admin-only in this Phase 1 UI.
 
 ## Phase 1 boundaries
 
-Dashboard metrics and activity are explicitly marked as preview/demo or shown as unavailable. Students, courses, and batch groupings are not fabricated; students/courses are planned to come from the existing portal in Phase 2, and batches are derived from course name + timeslot. Assessment submission, report generation, delivery automation, portal synchronization, and user self-registration are not implemented.
+Dashboard metrics and activity are explicitly marked as preview/demo or shown as unavailable. Courses and batch groupings are not fabricated; they remain planned for future phases. Assessment submission, report generation, delivery automation, and user self-registration are not implemented.
+
+## Phase 2.1: read-only student directory
+
+The Students page calls `/.netlify/functions/students`. The Netlify Function verifies the Pulse Firebase ID token, reads the caller's `users/{uid}` profile in the Pulse Firestore project, and accepts only active `admin` or `instructor` profiles before reading the original portal's Realtime Database `students` node. It uses RTDB reads only and returns an allowlisted projection; student and enrollment source keys are preserved. No student/course records are copied into Pulse Firestore.
+
+The directory shows historical enrollment statuses as read-only source data. Only an exact, case-insensitive `active` student status together with an exact `active` enrollment `course_status` is labeled eligible for future progress tracking. Unexpected or missing statuses are returned as warnings; they are not silently filtered. The source mapping uses `status`, `student_id`, `name`, `parent_whatsapp`, `enrolled_courses`, `course_name`, `course_status`, `timeslot`, `class_type`, `enrolled_at` (or `enrolledAt`), and `duration`.
+
+### Netlify configuration
+
+This repository now includes `netlify.toml` to build the Vite site to `dist` and discover functions under `netlify/functions`. The Netlify site should use this repository as its base directory and deploy from the repository root. No Firebase Cloud Function is used. Node.js `24.12.0` is configured for Netlify because the installed Firebase web SDK packages require Node `24.12.0` or newer; Firebase Admin requires Node `22` or newer.
+
+Set these variables in the Netlify site environment (Functions runtime; never prefix secrets with `VITE_` and never commit the credential JSON):
+
+| Variable | Required value |
+|---|---|
+| `PULSE_FIREBASE_PROJECT_ID` | `techflex-pulse` |
+| `PULSE_FIREBASE_SERVICE_ACCOUNT_JSON` | JSON for a service account in the Pulse project that can read Firestore `users/{uid}` profiles |
+| `PORTAL_FIREBASE_SERVICE_ACCOUNT_JSON` | JSON for a service account belonging to `techflexmanagementsystem`, used by the server function to access the portal RTDB |
+| `PORTAL_FIREBASE_DATABASE_URL` | `https://techflexmanagementsystem-default-rtdb.firebaseio.com/` |
+
+Use separate project credentials. Protect and rotate both private keys; the function validates their project IDs and the portal database URL. The Pulse service account must not be used for portal data, and portal credentials must never be shipped in frontend environment variables. The function code contains no RTDB write operation. Deploy the portal's existing RTDB security rules independently; this change does not modify production Firebase rules.
+
+For local function testing, install/use the Netlify CLI (`npm install --global netlify-cli`) and run `npx netlify dev`; it serves the Vite site and Netlify Functions together. `npm run dev` alone serves the frontend but does not emulate Netlify Functions. Run automated unit tests with `npm test`, lint with `npm run lint`, and the frontend production build with `npm run build`.
+
+Before deploying, configure the Netlify environment variables, verify each service account belongs to the expected project and has the necessary read access, and run the authenticated-user test matrix against a non-production or approved environment. Deployment is manual; no production deployment or Firebase rule change was performed for this phase.
 
 ## Routes
 

@@ -19,6 +19,7 @@ export async function signIn(email, password) {
 }
 
 export async function signOutUser() {
+  ensureFirebaseConfigured()
   return signOut(auth)
 }
 
@@ -28,6 +29,10 @@ export async function sendPasswordReset(email) {
 }
 
 export function subscribeToAuth(callback, onError) {
+  if (!isFirebaseConfigured) {
+    callback(null)
+    return () => {}
+  }
   return onAuthStateChanged(auth, callback, onError)
 }
 

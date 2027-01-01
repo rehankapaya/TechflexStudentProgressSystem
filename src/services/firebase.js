@@ -13,12 +13,15 @@ const firebaseConfig = {
 }
 
 export const isFirebaseConfigured = Boolean(
-  firebaseConfig.apiKey && firebaseConfig.authDomain && firebaseConfig.appId,
+  firebaseConfig.apiKey
+    && firebaseConfig.authDomain
+    && firebaseConfig.projectId
+    && firebaseConfig.appId,
 )
 
 const app = initializeApp(firebaseConfig)
 
-export const auth = getAuth(app)
-export const db = getFirestore(app)
+export const auth = isFirebaseConfigured ? getAuth(app) : null
+export const db = isFirebaseConfigured ? getFirestore(app) : null
 
 export default app

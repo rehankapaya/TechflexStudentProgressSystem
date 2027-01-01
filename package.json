@@ -7,10 +7,12 @@
     "dev": "vite",
     "build": "vite build",
     "lint": "eslint .",
+    "test": "node --test",
     "preview": "vite preview"
   },
   "dependencies": {
     "firebase": "^13.5.1",
+    "firebase-admin": "^14.7.0",
     "jspdf": "^4.2.1",
     "lucide-react": "^1.98.0",
     "react": "^19.3.1",
