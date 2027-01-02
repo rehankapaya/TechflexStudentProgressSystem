@@ -120,12 +120,13 @@ function createFakeFirestore(queries) {
       doc: (id) => ({ collection: name, id }),
       get: async () => {
         queries.push([name, 'all'])
-        return { docs: name === 'assessments' ? assessmentDocs : resultDocs }
+        return { docs: name === 'assessments' ? assessmentDocs : (name === 'student_progress_entries' ? [] : resultDocs) }
       },
       where: (field, operator, value) => {
         queries.push([name, field, operator, value])
         return {
           get: async () => {
+            if (name === 'student_progress_entries') return { docs: [] }
             if (name === 'assessments') {
               return { docs: assessmentDocs.filter((doc) => doc.data()[field] === value) }
             }
@@ -184,7 +185,8 @@ test('admin listing reads all assessments and returns student progress without p
   assert.equal(body.rows.length, 2)
   assert.equal(body.rows[0].contact, undefined)
   assert.deepEqual(queries[0], ['assessments', 'all'])
-  assert.deepEqual(queries[1], ['assessment_results', 'assessmentId', 'in', ['a-1', 'a-2']])
+  assert.deepEqual(queries[1], ['student_progress_entries', 'all'])
+  assert.deepEqual(queries[2], ['assessment_results', 'assessmentId', 'in', ['a-1', 'a-2']])
 })
 
 test('instructor individual report queries only student results and enforces ownership on server', async () => {
@@ -206,6 +208,7 @@ test('instructor individual report queries only student results and enforces own
   assert.equal(allowedBody.student.contact, undefined)
   assert.deepEqual(queries, [
     ['assessment_results', 'sourceStudentKey', '==', 'stu-1'],
+    ['student_progress_entries', 'sourceStudentKey', '==', 'stu-1'],
     ['getAll', ['a-1']],
   ])
 

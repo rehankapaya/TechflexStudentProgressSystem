@@ -7,6 +7,7 @@ import Students from '../pages/Students'
 import Courses from '../pages/Courses'
 import Batches from '../pages/Batches'
 import Assessments from '../pages/Assessments'
+import StudentProgress from '../pages/StudentProgress'
 import Reports from '../pages/Reports'
 import WeeklyParentReports from '../pages/WeeklyParentReports'
 import WhatsAppDelivery from '../pages/WhatsAppDelivery'
@@ -53,6 +54,7 @@ export default function AppRoutes() {
         <Route path="students" element={<Students />} />
         <Route path="courses" element={<Courses />} />
         <Route path="batches" element={<Batches />} />
+        <Route path="student-progress" element={<StudentProgress />} />
         <Route path="assessments" element={<Assessments />} />
         <Route path="reports" element={<Reports />} />
         <Route path="weekly-reports" element={<WeeklyParentReports />} />

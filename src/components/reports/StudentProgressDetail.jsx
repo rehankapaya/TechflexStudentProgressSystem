@@ -14,6 +14,7 @@ import SourceWarnings from '../common/SourceWarnings'
 import PerformanceBadge from './PerformanceBadge'
 import StudentProgressCharts from './StudentProgressCharts'
 import { PERFORMANCE_THRESHOLDS } from '../../../netlify/functions-shared/performance-config.mjs'
+import { ACTIVITY_TYPE_META } from '../../../netlify/functions-shared/student-progress-config.mjs'
 
 function display(value) {
   return value === null || value === undefined || value === '' ? '—' : value
@@ -38,6 +39,8 @@ export default function StudentProgressDetail({ report }) {
     student,
     performance,
     assessmentHistory = [],
+    timeline = [],
+    learningSummary,
     scope,
     dateRange,
     performanceThresholds = PERFORMANCE_THRESHOLDS,
@@ -228,6 +231,70 @@ export default function StudentProgressDetail({ report }) {
           </tbody>
         </table>
       </div>}
+    </section>
+
+    <section className="panel report-history-panel" aria-label="Unified progress timeline">
+      <div className="table-toolbar">
+        <div>
+          <b>Unified progress timeline</b>
+          <small>
+            Chronological view of daily learning, assessments, homework, participation, and attendance
+            {learningSummary?.classesRecorded > 0
+              ? ` · ${learningSummary.classesRecorded} daily class(es) logged`
+              : ''}
+          </small>
+        </div>
+        <span className="status-pill status-neutral">{timeline.length} ENTRIES</span>
+      </div>
+
+      {timeline.length === 0 ? (
+        <div className="report-history-empty">
+          <CalendarDays size={24} />
+          <b>No progress timeline entries yet</b>
+          <span>Entries logged in Student Progress and historical assessments will appear here chronologically.</span>
+        </div>
+      ) : (
+        <ul className="unified-timeline-list">
+          {timeline.map((item) => (
+            <li className="unified-timeline-item" key={item.id}>
+              <div className="unified-timeline-head">
+                <b>{item.date || '—'}</b>
+                <div className="unified-type-pills">
+                  <span className={`status-pill ${item.attendanceStatus === 'absent' ? 'status-danger' : item.attendanceStatus === 'late' ? 'status-amber' : 'status-active'}`}>
+                    Attendance: {item.attendanceStatus}
+                  </span>
+                  {(item.activityTypes || []).map((type) => (
+                    <span key={type} className={`status-pill status-${ACTIVITY_TYPE_META[type]?.tone || 'neutral'}`}>
+                      {ACTIVITY_TYPE_META[type]?.shortLabel || type}
+                    </span>
+                  ))}
+                  {item.source === 'legacy' && <span className="status-pill status-neutral">Legacy</span>}
+                </div>
+              </div>
+              <div className="unified-timeline-body">
+                {item.learningActivity && (
+                  <p><b>Topic:</b> {item.learningActivity.topic} ({item.learningActivity.understanding}){item.learningActivity.description ? ` — ${item.learningActivity.description}` : ''}</p>
+                )}
+                {item.assessmentDetails && (
+                  <p>
+                    <b>Assessment:</b> {item.assessmentDetails.title} ({item.assessmentDetails.assessmentType}) —{' '}
+                    {item.assessmentDetails.resultStatus === 'absent'
+                      ? 'Absent (marks unavailable)'
+                      : `${formatMarks(item.assessmentDetails.obtainedMarks)} / ${formatMarks(item.assessmentDetails.totalMarks)} (${formatPercent(item.assessmentDetails.percentage)})`}
+                  </p>
+                )}
+                {item.homeworkDetails && (
+                  <p><b>Homework:</b> {item.homeworkDetails.completionStatus}{item.homeworkDetails.description ? ` — ${item.homeworkDetails.description}` : ''}</p>
+                )}
+                {item.participationDetails && (
+                  <p><b>Participation:</b> {item.participationDetails.level}{item.participationDetails.engagementNotes ? ` — ${item.participationDetails.engagementNotes}` : ''}</p>
+                )}
+                {item.teacherRemarks && <p className="report-muted"><b>Remarks:</b> {item.teacherRemarks}</p>}
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
     </section>
   </div>
 }

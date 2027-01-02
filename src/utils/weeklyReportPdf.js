@@ -173,6 +173,38 @@ export function buildWeeklyReportPdfDocument(report) {
   doc.text(descLines.slice(0, 2), PAGE_MARGIN + 4, y + 11)
   y += 24
 
+  // Weekly Daily Learning & Attendance Highlights (when unified entries exist)
+  const learning = report.weeklyLearningSummary
+  if (learning && learning.classesRecorded > 0) {
+    y = ensureSpace(doc, y, 26)
+    doc.setFont('helvetica', 'bold')
+    doc.setFontSize(11)
+    doc.setTextColor(...COLORS.navy)
+    doc.text('Daily Learning & Attendance Summary', PAGE_MARGIN, y)
+    y += 4
+    const att = learning.attendanceSummary || {}
+    const topicsText = Array.isArray(learning.topicsCovered) && learning.topicsCovered.length > 0
+      ? learning.topicsCovered.map((item) => item.topic).join(', ')
+      : 'None listed'
+    const hw = learning.homeworkSummary || {}
+    const summaryLines = [
+      `Classes logged: ${learning.classesRecorded}  |  Present: ${att.present ?? 0}  |  Late: ${att.late ?? 0}  |  Absent: ${att.absent ?? 0}`,
+      `Topics covered: ${topicsText}`,
+      hw.total > 0 ? `Homework: ${hw.completed} completed, ${hw.partiallyCompleted} partial, ${hw.notCompleted} not completed` : null,
+    ].filter(Boolean)
+    const wrapped = summaryLines.flatMap((line) => doc.splitTextToSize(line, CONTENT_WIDTH - 8))
+    const blockHeight = Math.max(14, wrapped.length * 4.3 + 6)
+    y = ensureSpace(doc, y, blockHeight)
+    doc.setFillColor(...COLORS.softBg)
+    doc.setDrawColor(...COLORS.border)
+    doc.roundedRect(PAGE_MARGIN, y, CONTENT_WIDTH, blockHeight, 2, 2, 'FD')
+    doc.setFont('helvetica', 'normal')
+    doc.setFontSize(8.2)
+    doc.setTextColor(...COLORS.ink)
+    doc.text(wrapped, PAGE_MARGIN + 4, y + 6)
+    y += blockHeight + 7
+  }
+
   // Assessment Details Table
   doc.setFont('helvetica', 'bold')
   doc.setFontSize(11)

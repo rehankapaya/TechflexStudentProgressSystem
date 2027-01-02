@@ -1,5 +1,7 @@
 import { buildAnalyticsPayload, parseAnalyticsQuery } from './analytics-data.mjs'
 import { projectAssessment, projectAssessmentResult } from './assessments-handler.mjs'
+import { mergeAssessmentsAndResults } from './progress-aggregation.mjs'
+import { projectProgressEntry } from './student-progress-data.mjs'
 import { HttpError } from './students-handler.mjs'
 import { projectWeeklyReport } from './weekly-reports-handler.mjs'
 
@@ -89,6 +91,9 @@ export function createAnalyticsHandler({
       const assessmentQuery = isAdmin
         ? firestore.collection('assessments')
         : firestore.collection('assessments').where('createdBy', '==', user.uid)
+      const unifiedQuery = isAdmin
+        ? firestore.collection('student_progress_entries')
+        : firestore.collection('student_progress_entries').where('createdBy', '==', user.uid)
       const reportQuery = isAdmin
         ? firestore.collection('weekly_parent_reports')
         : firestore.collection('weekly_parent_reports').where('createdBy', '==', user.uid)
@@ -99,6 +104,7 @@ export function createAnalyticsHandler({
       const reads = [
         readCatalog(),
         assessmentQuery.get(),
+        unifiedQuery.get(),
         reportQuery.get(),
         deliveryQuery.get(),
       ]
@@ -106,14 +112,15 @@ export function createAnalyticsHandler({
         reads.push(firestore.collection('users').get())
       }
 
-      const [catalog, assessmentSnap, reportSnap, deliverySnap, usersSnap] = await Promise.all(reads)
-      const assessments = assessmentSnap.docs.map(projectAssessment)
+      const [catalog, assessmentSnap, unifiedSnap, reportSnap, deliverySnap, usersSnap] = await Promise.all(reads)
+      const legacyAssessments = assessmentSnap.docs.map(projectAssessment)
+      const unifiedEntries = (unifiedSnap?.docs || []).map(projectProgressEntry)
       const reports = reportSnap.docs.map(projectWeeklyReport)
       const deliveries = deliverySnap.docs.map(projectDeliverySummary)
       const instructors = isAdmin && usersSnap ? usersSnap.docs.map(projectInstructorSummary) : []
 
       // Only query assessment_results for assessments inside the active filter window.
-      const filteredIds = assessments
+      const filteredIds = legacyAssessments
         .filter((assessment) => {
           if (filters.instructorUid && assessment.createdBy !== filters.instructorUid) return false
           if (filters.courseName && assessment.courseName !== filters.courseName) return false
@@ -129,7 +136,12 @@ export function createAnalyticsHandler({
         })
         .map((assessment) => assessment.id)
 
-      const results = await fetchResultsForAssessmentIds(firestore, filteredIds)
+      const legacyResults = await fetchResultsForAssessmentIds(firestore, filteredIds)
+      const merged = mergeAssessmentsAndResults({
+        legacyAssessments,
+        legacyResults,
+        unifiedEntries,
+      })
 
       // Rebuild minimal student list from catalog batches + portal students.
       const studentMap = new Map()
@@ -160,8 +172,9 @@ export function createAnalyticsHandler({
         courses: catalog.courses || [],
         batches: catalog.batches || [],
         students: Array.isArray(catalog.students) ? catalog.students : [...studentMap.values()],
-        assessments,
-        results,
+        assessments: merged.assessments,
+        results: merged.results,
+        unifiedEntries,
         reports,
         deliveries,
         instructors,

@@ -228,7 +228,8 @@ export default function DashboardOverview() {
           <StatCard icon={GraduationCap} label="Active enrollments" value={overview.activeEnrollments} note="Active student + course pairs" tint="teal" />
           <StatCard icon={BookOpen} label="Courses" value={overview.totalCourses} note="Master source courses" tint="purple" />
           <StatCard icon={CalendarDays} label="Batches" value={overview.totalBatches} note="Course + timeslot groups" tint="blue" />
-          <StatCard icon={ClipboardCheck} label="Assessments" value={overview.totalAssessments} note="In selected scope" tint="amber" />
+          <StatCard icon={ClipboardCheck} label="Assessments" value={overview.totalAssessments} note="Unified + legacy merged" tint="amber" />
+          <StatCard icon={BookOpen} label="Daily progress" value={overview.totalDailyEntries ?? 0} note="Unified classroom entries" tint="teal" />
           <StatCard icon={FileText} label="Weekly reports" value={overview.totalWeeklyReports} note="Saved snapshots" tint="purple" />
           <StatCard icon={FileCheck2} label="Approved reports" value={overview.approvedReports} note="Includes manually sent" tint="green" />
           <StatCard icon={FileClock} label="Pending WhatsApp" value={overview.pendingWhatsAppConfirmations} note="Awaiting manual confirmation" tint="amber" />

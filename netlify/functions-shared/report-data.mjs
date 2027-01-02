@@ -1,3 +1,7 @@
+import {
+  buildUnifiedTimeline,
+  buildWeeklyLearningSummary,
+} from './progress-aggregation.mjs'
 import { HttpError } from './students-handler.mjs'
 import { isValidDate } from './assessment-data.mjs'
 import {
@@ -398,6 +402,7 @@ export function buildIndividualStudentReport({
   sourceEnrollmentKey,
   assessments = [],
   results = [],
+  unifiedEntries = [],
   dateRange = { from: null, to: null },
   user,
   statusWarnings = [],
@@ -435,17 +440,28 @@ export function buildIndividualStudentReport({
     authorizedPairs.push({ result, assessment })
   }
 
-  if (user.role === 'instructor' && authorizedPairs.length === 0) {
+  const authorizedUnifiedEntries = unifiedEntries.filter((entry) => (
+    entry?.sourceStudentKey === sourceStudentKey
+    && entry?.sourceEnrollmentKey === sourceEnrollmentKey
+    && (user.role === 'admin' || entry.createdBy === user.uid)
+  ))
+
+  if (user.role === 'instructor' && authorizedPairs.length === 0 && authorizedUnifiedEntries.length === 0) {
     throw new HttpError(403, 'You do not have permission to view this student progress report.')
   }
 
   const dateFilteredPairs = authorizedPairs.filter(({ assessment }) => (
     matchesDateRange(assessment.assessmentDate, dateRange)
   ))
+  const dateFilteredUnified = authorizedUnifiedEntries.filter((entry) => (
+    matchesDateRange(entry.progressDate, dateRange)
+  ))
   const assessmentHistory = sortHistoryNewestFirst(
     dateFilteredPairs.map(({ result, assessment }) => evaluateResultEntry(result, assessment, combinedWarnings)),
   )
   const performance = calculatePerformanceSummary(assessmentHistory, thresholds)
+  const learningSummary = buildWeeklyLearningSummary(dateFilteredUnified, assessmentHistory)
+  const timeline = buildUnifiedTimeline({ entries: dateFilteredUnified, assessmentHistory })
   const { student, enrollment } = matched
 
   return {
@@ -467,6 +483,8 @@ export function buildIndividualStudentReport({
     },
     performance,
     assessmentHistory,
+    learningSummary,
+    timeline,
     scope: {
       role: user.role,
       mode: user.role === 'admin' ? 'all' : 'owned-assessments',

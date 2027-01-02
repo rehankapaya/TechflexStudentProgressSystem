@@ -114,6 +114,7 @@ export function createAdminUsersHandler({
   authorize,
   getAuth,
   getFirestore,
+  readPortalStaff,
   serverTimestamp,
   now = () => new Date(),
   logger = console,
@@ -122,8 +123,15 @@ export function createAdminUsersHandler({
     if (!['GET', 'POST'].includes(event.httpMethod)) {
       return response(405, { error: 'Method not allowed.' }, { allow: 'GET, POST' })
     }
-    if (Object.keys(event.queryStringParameters || {}).length > 0) {
-      return response(400, { error: 'Query parameters are not supported.' })
+
+    const queryParams = event.queryStringParameters || {}
+    const queryKeys = Object.keys(queryParams)
+    const isPortalStaffGet = event.httpMethod === 'GET'
+      && queryKeys.length === 1
+      && queryKeys[0] === 'includePortalStaff'
+      && queryParams.includePortalStaff === 'true'
+    if (queryKeys.length > 0 && !isPortalStaffGet) {
+      return response(400, { error: 'Unsupported query parameter.' })
     }
 
     const tokenMatch = getAuthorizationHeader(event.headers).match(/^Bearer\s+(\S+)$/i)
@@ -145,7 +153,33 @@ export function createAdminUsersHandler({
             String(right.createdAt || '').localeCompare(String(left.createdAt || ''))
             || String(left.name || '').localeCompare(String(right.name || ''))
           ))
-        return response(200, { users })
+
+        if (!isPortalStaffGet) {
+          return response(200, { users })
+        }
+
+        let portalStaff = []
+        let portalNodesChecked = []
+        let portalWarnings = []
+        if (typeof readPortalStaff === 'function') {
+          try {
+            const portalResult = await readPortalStaff(users)
+            portalStaff = Array.isArray(portalResult?.staff) ? portalResult.staff : []
+            portalNodesChecked = Array.isArray(portalResult?.nodesChecked) ? portalResult.nodesChecked : []
+            portalWarnings = Array.isArray(portalResult?.warnings) ? portalResult.warnings : []
+          } catch (portalError) {
+            const code = typeof portalError?.code === 'string' ? portalError.code : 'unknown'
+            logger.error('Source portal staff read failed.', { code })
+            portalWarnings = ['Unable to fetch staff/users from the source portal right now. You can still enter user details manually.']
+          }
+        }
+
+        return response(200, {
+          users,
+          portalStaff,
+          portalNodesChecked,
+          portalWarnings,
+        })
       }
 
       const input = validateCreateUserPayload(parseRequestBody(event))

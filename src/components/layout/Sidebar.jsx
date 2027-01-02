@@ -31,7 +31,7 @@ const navSections = [
       { to: '/students', label: 'Students', icon: Users },
       { to: '/courses', label: 'Courses', icon: BookOpen },
       { to: '/batches', label: 'Batches', icon: CalendarDays },
-      { to: '/assessments', label: 'Weekly assessments', icon: ClipboardCheck },
+      { to: '/student-progress', label: 'Student Progress', icon: ClipboardCheck },
     ],
   },
   {

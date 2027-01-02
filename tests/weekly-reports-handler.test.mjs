@@ -42,10 +42,16 @@ function createInMemoryFirestore(assessments, results) {
         if (name === 'assessments') {
           return { docs: assessments.map((doc) => ({ id: doc.id, data: () => doc })) }
         }
+        if (name === 'student_progress_entries') {
+          return { docs: [] }
+        }
         return { docs: results.map((doc) => ({ id: doc.id, data: () => doc })) }
       },
       where: (field, operator, value) => ({
         get: async () => {
+          if (name === 'student_progress_entries') {
+            return { docs: [] }
+          }
           if (name === 'weekly_parent_reports') {
             return {
               docs: [...reports.entries()]

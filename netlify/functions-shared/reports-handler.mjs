@@ -1,4 +1,5 @@
 import { projectAssessment, projectAssessmentResult } from './assessments-handler.mjs'
+import { mergeAssessmentsAndResults } from './progress-aggregation.mjs'
 import {
   buildIndividualStudentReport,
   buildStudentProgressListings,
@@ -6,6 +7,7 @@ import {
   parseReportQuery,
   resolveStudentEnrollment,
 } from './report-data.mjs'
+import { projectProgressEntry } from './student-progress-data.mjs'
 import { HttpError } from './students-handler.mjs'
 
 const JSON_HEADERS = {
@@ -64,21 +66,32 @@ async function handleListing(getFirestore, readStudents, user, dateRange) {
   const assessmentQuery = user.role === 'admin'
     ? assessmentCollection
     : assessmentCollection.where('createdBy', '==', user.uid)
+  const unifiedCollection = firestore.collection('student_progress_entries')
+  const unifiedQuery = user.role === 'admin'
+    ? unifiedCollection
+    : unifiedCollection.where('createdBy', '==', user.uid)
 
-  const [source, assessmentSnapshot] = await Promise.all([
+  const [source, assessmentSnapshot, unifiedSnapshot] = await Promise.all([
     readStudents(),
     assessmentQuery.get(),
+    unifiedQuery.get(),
   ])
-  const assessments = assessmentSnapshot.docs.map(projectAssessment)
-  const dateFilteredIds = assessments
+  const legacyAssessments = assessmentSnapshot.docs.map(projectAssessment)
+  const unifiedEntries = (unifiedSnapshot?.docs || []).map(projectProgressEntry)
+  const dateFilteredIds = legacyAssessments
     .filter((assessment) => matchesDateRange(assessment.assessmentDate, dateRange))
     .map((assessment) => assessment.id)
-  const results = await fetchResultsForAssessmentIds(firestore, dateFilteredIds)
+  const legacyResults = await fetchResultsForAssessmentIds(firestore, dateFilteredIds)
+  const merged = mergeAssessmentsAndResults({
+    legacyAssessments,
+    legacyResults,
+    unifiedEntries,
+  })
 
   return buildStudentProgressListings({
     students: source.students,
-    assessments,
-    results,
+    assessments: merged.assessments,
+    results: merged.results,
     dateRange,
     user,
     statusWarnings: source.statusWarnings || [],
@@ -98,26 +111,40 @@ async function handleDetail(getFirestore, readStudents, user, query) {
   }
 
   const firestore = getFirestore()
-  const resultsSnapshot = await firestore.collection('assessment_results')
-    .where('sourceStudentKey', '==', query.sourceStudentKey)
-    .get()
+  const [resultsSnapshot, unifiedSnapshot] = await Promise.all([
+    firestore.collection('assessment_results')
+      .where('sourceStudentKey', '==', query.sourceStudentKey)
+      .get(),
+    firestore.collection('student_progress_entries')
+      .where('sourceStudentKey', '==', query.sourceStudentKey)
+      .get(),
+  ])
   const enrollmentResults = resultsSnapshot.docs
     .map(projectAssessmentResult)
     .filter((result) => result.sourceEnrollmentKey === query.sourceEnrollmentKey)
+  const unifiedEntries = (unifiedSnapshot?.docs || [])
+    .map(projectProgressEntry)
+    .filter((entry) => entry.sourceEnrollmentKey === query.sourceEnrollmentKey)
 
   const uniqueAssessmentIds = [...new Set(
     enrollmentResults
       .map((result) => result.assessmentId)
       .filter((id) => typeof id === 'string' && id.trim().length > 0),
   )]
-  const assessments = await fetchAssessmentsByIds(firestore, uniqueAssessmentIds)
+  const legacyAssessments = await fetchAssessmentsByIds(firestore, uniqueAssessmentIds)
+  const merged = mergeAssessmentsAndResults({
+    legacyAssessments,
+    legacyResults: enrollmentResults,
+    unifiedEntries,
+  })
 
   return buildIndividualStudentReport({
     students: source.students,
     sourceStudentKey: query.sourceStudentKey,
     sourceEnrollmentKey: query.sourceEnrollmentKey,
-    assessments,
-    results: enrollmentResults,
+    assessments: merged.assessments,
+    results: merged.results,
+    unifiedEntries,
     dateRange: query.dateRange,
     user,
     statusWarnings: source.statusWarnings || [],

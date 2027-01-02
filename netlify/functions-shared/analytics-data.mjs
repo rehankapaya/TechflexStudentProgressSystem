@@ -130,6 +130,7 @@ export function buildAnalyticsPayload({
   students = [],
   assessments = [],
   results = [],
+  unifiedEntries = [],
   reports = [],
   deliveries = [],
   instructors = [],
@@ -141,6 +142,57 @@ export function buildAnalyticsPayload({
     throw new HttpError(403, 'An active authorized Pulse profile is required.')
   }
   const isAdmin = user.role === 'admin'
+
+  // Filter unified daily progress entries according to role & active filters.
+  const filteredUnifiedEntries = unifiedEntries.filter((entry) => {
+    if (!entry) return false
+    if (user.role === 'instructor' && entry.createdBy !== user.uid) return false
+    if (filters.instructorUid && entry.createdBy !== filters.instructorUid) return false
+    if (filters.courseName && entry.courseName !== filters.courseName) return false
+    if (filters.batchId && entry.batchId !== filters.batchId) return false
+    if (!matchesDateRange(entry.progressDate, { from: filters.from, to: filters.to })) return false
+    if (filters.parsedWeek && !matchesDateRange(entry.progressDate, {
+      from: filters.parsedWeek.weekStartDate,
+      to: filters.parsedWeek.weekEndDate,
+    })) return false
+    return true
+  })
+
+  const dailyAttendance = { present: 0, absent: 0, late: 0 }
+  let learningActivitiesLogged = 0
+  let homeworkLogged = 0
+  let participationLogged = 0
+  const dailyTrendMap = new Map()
+  for (const entry of filteredUnifiedEntries) {
+    if (entry.attendanceStatus === 'absent') dailyAttendance.absent += 1
+    else if (entry.attendanceStatus === 'late') dailyAttendance.late += 1
+    else dailyAttendance.present += 1
+    if (entry.learningActivity) learningActivitiesLogged += 1
+    if (entry.homeworkDetails) homeworkLogged += 1
+    if (entry.participationDetails) participationLogged += 1
+    if (entry.progressDate) {
+      const bucket = dailyTrendMap.get(entry.progressDate) || {
+        date: entry.progressDate,
+        entries: 0,
+        present: 0,
+        absent: 0,
+        late: 0,
+      }
+      bucket.entries += 1
+      if (entry.attendanceStatus === 'absent') bucket.absent += 1
+      else if (entry.attendanceStatus === 'late') bucket.late += 1
+      else bucket.present += 1
+      dailyTrendMap.set(entry.progressDate, bucket)
+    }
+  }
+  const progressAnalytics = {
+    totalDailyEntries: filteredUnifiedEntries.length,
+    learningActivitiesLogged,
+    homeworkLogged,
+    participationLogged,
+    attendance: dailyAttendance,
+    byDate: [...dailyTrendMap.values()].sort((left, right) => left.date.localeCompare(right.date)),
+  }
 
   // Filter source assessments/reports/deliveries according to role & active filters.
   const filteredAssessments = assessments.filter((assessment) => assessmentMatchesFilters(assessment, filters, user))
@@ -648,6 +700,7 @@ export function buildAnalyticsPayload({
       totalCourses: isAdmin ? courses.length : coursePerformance.length,
       totalBatches: isAdmin ? batches.length : batchPerformance.length,
       totalAssessments: filteredAssessments.length,
+      totalDailyEntries: filteredUnifiedEntries.length,
       totalWeeklyReports: filteredReports.length,
       approvedReports: approvedOnlyReports + sentReports,
       pendingWhatsAppConfirmations,
@@ -657,6 +710,7 @@ export function buildAnalyticsPayload({
     coursePerformance,
     batchPerformance,
     assessmentAnalytics,
+    progressAnalytics,
     studentPerformance: {
       distribution,
       trends,

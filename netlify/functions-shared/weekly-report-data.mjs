@@ -6,6 +6,10 @@ import {
   PERFORMANCE_THRESHOLDS,
 } from './performance-config.mjs'
 import {
+  buildWeeklyLearningSummary,
+  mergeAssessmentsAndResults,
+} from './progress-aggregation.mjs'
+import {
   calculatePerformanceSummary,
   evaluateResultEntry,
   matchesDateRange,
@@ -227,6 +231,7 @@ export function buildWeeklyReportDocument({
   weekEndDate,
   assessments = [],
   results = [],
+  unifiedEntries = [],
   instructorFeedback = '',
   status = 'generated',
   user,
@@ -241,13 +246,24 @@ export function buildWeeklyReportDocument({
   }
 
   const combinedWarnings = [...dataWarnings]
+  const studentUnifiedEntries = unifiedEntries.filter((entry) => (
+    entry?.sourceStudentKey === student.sourceStudentKey
+    && entry?.sourceEnrollmentKey === enrollment.sourceEnrollmentKey
+    && (user.role === 'admin' || entry.createdBy === user.uid)
+    && matchesDateRange(entry.progressDate, { from: weekStartDate, to: weekEndDate })
+  ))
+  const merged = mergeAssessmentsAndResults({
+    legacyAssessments: assessments,
+    legacyResults: results,
+    unifiedEntries: studentUnifiedEntries,
+  })
   const assessmentsById = new Map(
-    assessments
+    merged.assessments
       .filter((assessment) => assessment && typeof assessment.id === 'string')
       .map((assessment) => [assessment.id, assessment]),
   )
 
-  const matchingResults = results.filter((result) => (
+  const matchingResults = merged.results.filter((result) => (
     result?.sourceStudentKey === student.sourceStudentKey
     && result?.sourceEnrollmentKey === enrollment.sourceEnrollmentKey
   ))
@@ -263,6 +279,7 @@ export function buildWeeklyReportDocument({
 
   const assessmentSummary = sortHistoryNewestFirst(scopedRows)
   const rawSummary = calculatePerformanceSummary(assessmentSummary, thresholds)
+  const weeklyLearningSummary = buildWeeklyLearningSummary(studentUnifiedEntries, assessmentSummary)
   const indicator = getPerformanceIndicator(rawSummary.averagePercentage, thresholds)
   const displayAverage = rawSummary.averagePercentage !== null
     ? `${rawSummary.averagePercentage.toFixed(2)}%`
@@ -300,6 +317,7 @@ export function buildWeeklyReportDocument({
     reportTitle: WEEKLY_REPORT_TITLE,
     assessmentSummary,
     assessmentRemarks,
+    weeklyLearningSummary,
     performanceSummary: {
       totalAssessments: rawSummary.totalAssessments,
       presentAssessments: rawSummary.presentAssessments,
@@ -318,7 +336,7 @@ export function buildWeeklyReportDocument({
   }
 }
 
-export function resolveBatchStudentsForReport(students, request, user, results = [], assessments = []) {
+export function resolveBatchStudentsForReport(students, request, user, results = [], assessments = [], unifiedEntries = []) {
   const matchedCourseAndTimeslot = []
   for (const student of students) {
     if (!Array.isArray(student?.enrollments)) continue
@@ -349,6 +367,11 @@ export function resolveBatchStudentsForReport(students, request, user, results =
         .filter((result) => ownedAssessmentIds.has(result?.assessmentId))
         .map((result) => JSON.stringify([result.sourceStudentKey, result.sourceEnrollmentKey])),
     )
+    for (const entry of unifiedEntries) {
+      if (entry?.createdBy === user.uid) {
+        allowedPairs.add(JSON.stringify([entry.sourceStudentKey, entry.sourceEnrollmentKey]))
+      }
+    }
     return matchedCourseAndTimeslot.filter(({ student, enrollment }) => (
       allowedPairs.has(JSON.stringify([student.sourceStudentKey, enrollment.sourceEnrollmentKey]))
     ))

@@ -2,6 +2,7 @@ import { projectAssessment, projectAssessmentResult } from './assessments-handle
 import { PERFORMANCE_DISCLAIMER, PERFORMANCE_THRESHOLDS } from './performance-config.mjs'
 import { matchesDateRange } from './report-data.mjs'
 import { isEligibleForProgressTracking } from './student-data.mjs'
+import { projectProgressEntry } from './student-progress-data.mjs'
 import { HttpError } from './students-handler.mjs'
 import {
   DEFAULT_REPORTING_CONFIG,
@@ -80,6 +81,7 @@ export function projectWeeklyReport(snapshot) {
     reportTitle: value.reportTitle,
     assessmentSummary: Array.isArray(value.assessmentSummary) ? value.assessmentSummary : [],
     assessmentRemarks: Array.isArray(value.assessmentRemarks) ? value.assessmentRemarks : [],
+    weeklyLearningSummary: value.weeklyLearningSummary || null,
     performanceSummary: value.performanceSummary || null,
     instructorFeedback: typeof value.instructorFeedback === 'string' ? value.instructorFeedback : '',
     status: value.status,
@@ -203,8 +205,17 @@ async function handleGenerateOrPreview(getFirestore, readStudents, user, request
   const assessmentQuery = user.role === 'admin'
     ? assessmentCollection
     : assessmentCollection.where('createdBy', '==', user.uid)
-  const assessmentSnapshot = await assessmentQuery.get()
+  const unifiedCollection = firestore.collection('student_progress_entries')
+  const unifiedQuery = user.role === 'admin'
+    ? unifiedCollection
+    : unifiedCollection.where('createdBy', '==', user.uid)
+
+  const [assessmentSnapshot, unifiedSnapshot] = await Promise.all([
+    assessmentQuery.get(),
+    unifiedQuery.get(),
+  ])
   const allAssessments = assessmentSnapshot.docs.map(projectAssessment)
+  const unifiedEntries = (unifiedSnapshot?.docs || []).map(projectProgressEntry)
 
   // Match course/timeslot across permitted assessments (period assessments for report content;
   // all owned assessments for instructor student-scope verification).
@@ -226,7 +237,7 @@ async function handleGenerateOrPreview(getFirestore, readStudents, user, request
     })
   ))
 
-  const targets = resolveBatchStudentsForReport(eligibleStudents, request, user, results, allAssessments)
+  const targets = resolveBatchStudentsForReport(eligibleStudents, request, user, results, allAssessments, unifiedEntries)
   if (targets.length === 0) {
     if (request.sourceStudentKey && request.sourceEnrollmentKey && user.role === 'instructor') {
       throw new HttpError(403, 'You do not have permission to generate a weekly report for this student.')
@@ -256,6 +267,7 @@ async function handleGenerateOrPreview(getFirestore, readStudents, user, request
       weekEndDate: request.weekEndDate,
       assessments: periodAssessments,
       results,
+      unifiedEntries,
       instructorFeedback: feedback,
       status: request.status,
       user,

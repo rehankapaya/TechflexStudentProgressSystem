@@ -153,6 +153,52 @@ test('admin creates user in Auth and Firestore without returning password and ca
   assert.equal(JSON.parse(listRes.body).users.length, 1)
 })
 
+test('admin can fetch source portal staff with includePortalStaff=true while instructors are blocked', async () => {
+  const env = createFakeEnv()
+  let portalCalled = false
+  const handler = createAdminUsersHandler({
+    authorize: async (token) => (
+      token === 'admin' ? { uid: 'admin-1', role: 'admin' } : { uid: 'inst-1', role: 'instructor' }
+    ),
+    getAuth: () => env.auth,
+    getFirestore: () => env.firestore,
+    readPortalStaff: async () => {
+      portalCalled = true
+      return {
+        staff: [{ sourcePortalUid: 'p-1', name: 'Ali', email: 'ali@techflex.edu', alreadyProvisioned: false }],
+        nodesChecked: ['users', 'staff'],
+        warnings: [],
+      }
+    },
+    serverTimestamp: () => '2027-01-02T15:00:00.000Z',
+  })
+
+  const denied = await handler({
+    httpMethod: 'GET',
+    headers: { authorization: 'Bearer inst' },
+    queryStringParameters: { includePortalStaff: 'true' },
+  })
+  assert.equal(denied.statusCode, 403)
+  assert.equal(portalCalled, false)
+
+  const ok = await handler({
+    httpMethod: 'GET',
+    headers: { authorization: 'Bearer admin' },
+    queryStringParameters: { includePortalStaff: 'true' },
+  })
+  const body = JSON.parse(ok.body)
+  assert.equal(ok.statusCode, 200)
+  assert.equal(body.portalStaff.length, 1)
+  assert.deepEqual(body.portalNodesChecked, ['users', 'staff'])
+
+  const badParam = await handler({
+    httpMethod: 'GET',
+    headers: { authorization: 'Bearer admin' },
+    queryStringParameters: { includePortalStaff: 'invalid' },
+  })
+  assert.equal(badParam.statusCode, 400)
+})
+
 test('rolls back Firebase Auth user if Firestore profile creation fails', async () => {
   const env = createFakeEnv({ failFirestoreSet: true })
   const handler = createAdminUsersHandler({

@@ -42,6 +42,7 @@ export default function ParentReportPreview({
   showStatusHistory = false,
 }) {
   const perf = report.performanceSummary || {}
+  const learning = report.weeklyLearningSummary || null
   const assessments = Array.isArray(report.assessmentSummary) ? report.assessmentSummary : []
   const remarksList = Array.isArray(report.assessmentRemarks) ? report.assessmentRemarks : []
   const currentFeedback = feedbackValue !== undefined ? feedbackValue : (report.instructorFeedback || '')
@@ -104,6 +105,55 @@ export default function ParentReportPreview({
       </div>
       {perf.performanceDisclaimer && <p className="parent-disclaimer">{perf.performanceDisclaimer}</p>}
     </section>
+
+    {learning && learning.classesRecorded > 0 && (
+      <section className="parent-report-section" aria-label="Weekly learning and attendance summary">
+        <h3>Weekly learning &amp; attendance summary</h3>
+        <div className="analytics-mini-stats" style={{ marginBottom: 12 }}>
+          <span><small>Classes logged</small><b>{learning.classesRecorded}</b></span>
+          <span><small>Present</small><b>{learning.attendanceSummary?.present ?? 0}</b></span>
+          <span><small>Late</small><b>{learning.attendanceSummary?.late ?? 0}</b></span>
+          <span><small>Absent</small><b>{learning.attendanceSummary?.absent ?? 0}</b></span>
+        </div>
+
+        {Array.isArray(learning.topicsCovered) && learning.topicsCovered.length > 0 && (
+          <div style={{ marginBottom: 10 }}>
+            <small className="unified-subhead">Topics covered</small>
+            <ul className="parent-remarks-list">
+              {learning.topicsCovered.map((item, idx) => (
+                <li key={`${item.date}:${idx}`}>
+                  <b>{item.topic}</b> <small>({item.date} · {item.understanding})</small>
+                  {item.description && <p>{item.description}</p>}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+
+        {learning.homeworkSummary?.total > 0 && (
+          <p className="analytics-note" style={{ marginBottom: 8 }}>
+            <b>Homework:</b> {learning.homeworkSummary.completed} completed, {learning.homeworkSummary.partiallyCompleted} partial, {learning.homeworkSummary.notCompleted} not completed ({learning.homeworkSummary.total} logged).
+          </p>
+        )}
+
+        {((learning.strengths?.length > 0) || (learning.areasForImprovement?.length > 0)) && (
+          <div className="unified-insights-grid">
+            {learning.strengths?.length > 0 && (
+              <div className="unified-insight-box insight-good">
+                <small>Strengths</small>
+                <ul>{learning.strengths.map((text, idx) => <li key={idx}>{text}</li>)}</ul>
+              </div>
+            )}
+            {learning.areasForImprovement?.length > 0 && (
+              <div className="unified-insight-box insight-warn">
+                <small>Areas for improvement</small>
+                <ul>{learning.areasForImprovement.map((text, idx) => <li key={idx}>{text}</li>)}</ul>
+              </div>
+            )}
+          </div>
+        )}
+      </section>
+    )}
 
     <section className="parent-report-section" aria-label="Assessment details">
       <h3>Assessment details</h3>

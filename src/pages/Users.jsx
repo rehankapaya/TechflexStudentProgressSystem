@@ -1,12 +1,15 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
   AlertTriangle,
   CheckCircle2,
   Copy,
+  Database,
   Eye,
   EyeOff,
   KeyRound,
+  Link2,
   RefreshCw,
+  Search,
   ShieldCheck,
   UserPlus,
   Users as UsersIcon,
@@ -14,7 +17,10 @@ import {
 import toast from 'react-hot-toast'
 import PageHeader from '../components/common/PageHeader'
 import Loading from '../components/common/Loading'
-import { createAdminUser, fetchAdminUsers } from '../services/adminUserService'
+import {
+  createAdminUser,
+  fetchAdminUsersWithPortalStaff,
+} from '../services/adminUserService'
 
 const INITIAL_FORM = {
   name: '',
@@ -47,6 +53,12 @@ function formatDate(value) {
 
 export default function Users() {
   const [users, setUsers] = useState([])
+  const [portalStaff, setPortalStaff] = useState([])
+  const [portalNodesChecked, setPortalNodesChecked] = useState([])
+  const [portalWarnings, setPortalWarnings] = useState([])
+  const [staffSearch, setStaffSearch] = useState('')
+  const [selectedPortalUid, setSelectedPortalUid] = useState('')
+
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [refreshTick, setRefreshTick] = useState(0)
@@ -69,10 +81,14 @@ export default function Users() {
         if (!active) return null
         setLoading(true)
         setError('')
-        return fetchAdminUsers()
+        return fetchAdminUsersWithPortalStaff()
       })
-      .then((list) => {
-        if (active && list) setUsers(list)
+      .then((data) => {
+        if (!active || !data) return
+        setUsers(data.users)
+        setPortalStaff(data.portalStaff)
+        setPortalNodesChecked(data.portalNodesChecked)
+        setPortalWarnings(data.portalWarnings)
       })
       .catch((requestError) => {
         if (active) setError(requestError.message || 'Unable to load user accounts.')
@@ -83,9 +99,41 @@ export default function Users() {
     return () => { active = false }
   }, [refreshTick])
 
+  const filteredPortalStaff = useMemo(() => {
+    const query = staffSearch.trim().toLocaleLowerCase()
+    if (!query) return portalStaff
+    return portalStaff.filter((member) => (
+      String(member.name || '').toLocaleLowerCase().includes(query)
+      || String(member.email || '').toLocaleLowerCase().includes(query)
+      || String(member.sourceRole || '').toLocaleLowerCase().includes(query)
+      || String(member.sourcePortalUid || '').toLocaleLowerCase().includes(query)
+    ))
+  }, [portalStaff, staffSearch])
+
   function updateField(field, value) {
     setForm((current) => ({ ...current, [field]: value }))
     setErrors((current) => ({ ...current, [field]: '' }))
+    setSubmitError('')
+  }
+
+  function applyPortalStaffMember(member) {
+    setSelectedPortalUid(member.sourcePortalUid)
+    setForm((current) => ({
+      ...current,
+      name: member.name || current.name,
+      email: member.email || '',
+      role: member.suggestedRole === 'admin' ? 'admin' : 'instructor',
+      sourcePortalUid: member.sourcePortalUid,
+    }))
+    setErrors({})
+    setSubmitError('')
+    toast.success(`Imported details for ${member.name || member.email || member.sourcePortalUid}. Set a temporary password to finish.`)
+  }
+
+  function clearPortalSelection() {
+    setSelectedPortalUid('')
+    setForm(INITIAL_FORM)
+    setErrors({})
     setSubmitError('')
   }
 
@@ -141,6 +189,7 @@ export default function Users() {
         password: form.password,
       })
       setForm(INITIAL_FORM)
+      setSelectedPortalUid('')
       setShowPassword(false)
       setErrors({})
       toast.success(`Created ${created.role} account for ${created.name}.`)
@@ -158,7 +207,7 @@ export default function Users() {
     <PageHeader
       eyebrow="ADMINISTRATION"
       title="User management"
-      description="Create and review authorized TechFlex Pulse administrator and instructor accounts."
+      description="Import staff or users from the original TechFlex Management System, or create Pulse accounts manually."
       actions={<button className="button button-secondary" type="button" onClick={reload} disabled={loading}>
         <RefreshCw size={15} className={loading ? 'spin' : ''} /> Refresh
       </button>}
@@ -166,8 +215,115 @@ export default function Users() {
 
     <div className="report-scope-note" role="note">
       <ShieldCheck size={16} />
-      <span>Admin-only action: accounts are created securely server-side via Firebase Admin SDK without signing you out. Public registration remains disabled.</span>
+      <span>Admin-only action: source portal records are read-only and never modified. Passwords are never copied from the source portal.</span>
     </div>
+
+    <section className="panel portal-staff-panel" aria-label="Import staff or users from source portal">
+      <div className="panel-heading">
+        <div>
+          <span className="eyebrow">SOURCE PORTAL IMPORT</span>
+          <h2>Fetch staff &amp; users from TechFlex Management System</h2>
+        </div>
+        <span className="status-pill status-neutral">
+          <Database size={12} /> {portalStaff.length} FOUND
+        </span>
+      </div>
+
+      {portalWarnings.length > 0 && (
+        <div className="student-warning" role="status">
+          <AlertTriangle size={16} />
+          <div>
+            <b>Source portal notices</b>
+            <span>{portalWarnings.join(' ')}</span>
+          </div>
+        </div>
+      )}
+
+      {loading ? (
+        <Loading label="Fetching staff and users from source portal…" />
+      ) : portalStaff.length === 0 ? (
+        <div className="analytics-empty-box">
+          <Database size={18} />
+          <span>
+            No staff or user records were returned from the source portal
+            {portalNodesChecked.length > 0 ? ` (checked: ${portalNodesChecked.join(', ')})` : ''}.
+            You can create a user manually below or configure <code>PORTAL_STAFF_NODES</code> in Netlify.
+          </span>
+        </div>
+      ) : (
+        <>
+          <div className="portal-staff-toolbar">
+            <label className="student-search portal-staff-search">
+              <Search size={16} aria-hidden="true" />
+              <input
+                type="search"
+                value={staffSearch}
+                onChange={(event) => setStaffSearch(event.target.value)}
+                placeholder="Search source staff by name, email, role, or UID"
+                aria-label="Search source portal staff"
+              />
+            </label>
+            {selectedPortalUid && (
+              <button className="button button-secondary report-view-button" type="button" onClick={clearPortalSelection}>
+                Clear selection
+              </button>
+            )}
+          </div>
+
+          {filteredPortalStaff.length === 0 ? (
+            <div className="student-no-results">No source portal staff match your search.</div>
+          ) : (
+            <div className="table-scroll portal-staff-scroll">
+              <table className="portal-staff-table">
+                <thead>
+                  <tr>
+                    <th>STAFF / USER</th>
+                    <th>EMAIL</th>
+                    <th>PORTAL ROLE</th>
+                    <th>SOURCE NODE</th>
+                    <th>PULSE STATUS</th>
+                    <th>ACTION</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {filteredPortalStaff.map((member) => {
+                    const isSelected = selectedPortalUid === member.sourcePortalUid
+                    return <tr key={`${member.sourceNode}:${member.sourcePortalUid}`} className={isSelected ? 'portal-row-selected' : ''}>
+                      <td>
+                        <div className="student-identity">
+                          <b>{member.name || '—'}</b>
+                          <small>UID: {member.sourcePortalUid}</small>
+                        </div>
+                      </td>
+                      <td>{member.email || <span className="report-muted">Not listed</span>}</td>
+                      <td>{member.sourceRole || '—'}</td>
+                      <td><span className="status-pill status-neutral">{member.sourceNode}</span></td>
+                      <td>
+                        {member.alreadyProvisioned ? (
+                          <span className="status-pill status-active">Already in Pulse</span>
+                        ) : (
+                          <span className="status-pill status-blue">Ready to add</span>
+                        )}
+                      </td>
+                      <td>
+                        <button
+                          className={`button ${isSelected ? 'button-success' : 'button-secondary'} report-view-button`}
+                          type="button"
+                          disabled={member.alreadyProvisioned}
+                          onClick={() => applyPortalStaffMember(member)}
+                        >
+                          <Link2 size={13} /> {member.alreadyProvisioned ? 'Added' : isSelected ? 'Selected' : 'Use details'}
+                        </button>
+                      </td>
+                    </tr>
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </>
+      )}
+    </section>
 
     <section className="panel assessment-form assessment-entry">
       <div className="panel-heading">
@@ -175,7 +331,9 @@ export default function Users() {
           <span className="eyebrow">PROVISION ACCOUNT</span>
           <h2>Create new user</h2>
         </div>
-        <span className="status-pill status-blue">ADMIN ONLY</span>
+        <span className="status-pill status-blue">
+          {selectedPortalUid ? 'LINKED TO PORTAL' : 'ADMIN ONLY'}
+        </span>
       </div>
 
       {createdBanner && (
@@ -240,7 +398,7 @@ export default function Users() {
               className="assessment-input"
               value={form.sourcePortalUid}
               maxLength={128}
-              placeholder="Link to original portal UID if applicable"
+              placeholder="Auto-filled when importing from portal"
               onChange={(event) => updateField('sourcePortalUid', event.target.value)}
             />
           </label>
@@ -321,7 +479,7 @@ export default function Users() {
         <div className="history-empty">
           <UsersIcon size={24} />
           <b>No user profiles found</b>
-          <span>Use the form above to provision your first instructor or admin account.</span>
+          <span>Import a staff member above or fill out the form to create your first account.</span>
         </div>
       ) : (
         <div className="table-scroll">

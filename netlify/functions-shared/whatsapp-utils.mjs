@@ -213,6 +213,7 @@ export function projectPublicParentReport(report, expiresAtIso) {
     },
     assessmentSummary: safeAssessments,
     assessmentRemarks: safeRemarks,
+    weeklyLearningSummary: report?.weeklyLearningSummary || null,
     instructorFeedback: typeof report?.instructorFeedback === 'string' ? report.instructorFeedback : '',
     expiresAt: expiresAtIso || null,
   }
