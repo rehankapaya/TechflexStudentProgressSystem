@@ -47,32 +47,6 @@ const ACTIVITY_ICONS = {
   participation: MessageSquare,
 }
 
-function isActive(value) {
-  return typeof value === 'string' && value.trim().toLowerCase() === 'active'
-}
-
-function makeBatchId(batch) {
-  return JSON.stringify([batch.courseName, batch.timeslot])
-}
-
-function getEligibleStudents(batch) {
-  const rows = []
-  for (const student of batch?.students || []) {
-    if (!isActive(student.status)) continue
-    for (const enrollment of student.enrollments || []) {
-      if (!isActive(enrollment.courseStatus)) continue
-      rows.push({
-        pairKey: JSON.stringify([student.sourceStudentKey, enrollment.sourceEnrollmentKey]),
-        sourceStudentKey: student.sourceStudentKey,
-        sourceEnrollmentKey: enrollment.sourceEnrollmentKey,
-        studentId: student.studentId,
-        name: student.name,
-      })
-    }
-  }
-  return rows.sort((left, right) => String(left.name || '').localeCompare(String(right.name || '')))
-}
-
 function emptyLearning() {
   return { topic: '', description: '', objectives: '', understanding: 'Good', remarks: '' }
 }
@@ -116,9 +90,8 @@ export default function StudentProgress() {
   const [teacherRemarks, setTeacherRemarks] = useState('')
   const [formError, setFormError] = useState('')
 
-  // Batch entry workflow (separate, unchanged)
+  // Course entry workflow (common activity across all active students in a course)
   const [sourceCourseKey, setSourceCourseKey] = useState('')
-  const [batchId, setBatchId] = useState('')
   const [selectedBatchPairs, setSelectedBatchPairs] = useState([])
   const [batchStudentInputs, setBatchStudentInputs] = useState({})
   const [allowBatchUpdate, setAllowBatchUpdate] = useState(false)
@@ -180,14 +153,14 @@ export default function StudentProgress() {
     [activeDirectoryRows],
   )
 
-  // Batch Entry course/batch selectors.
+  // Course Entry selector (all active students enrolled in the chosen course across all timeslots).
   const courses = useMemo(() => (catalog.courses || []).filter((course) => course.enrollmentCount !== null), [catalog.courses])
   const selectedCourse = courses.find((course) => course.sourceCourseKey === sourceCourseKey)
-  const availableBatches = useMemo(() => (catalog.batches || []).filter((batch) => (
-    selectedCourse && batch.courseName === selectedCourse.name
-  )), [catalog.batches, selectedCourse])
-  const selectedBatch = availableBatches.find((batch) => makeBatchId(batch) === batchId)
-  const eligibleBatchStudents = useMemo(() => getEligibleStudents(selectedBatch), [selectedBatch])
+  const eligibleCourseStudents = useMemo(() => (
+    selectedCourse
+      ? activeDirectoryRows.filter((row) => row.courseName === selectedCourse.name)
+      : []
+  ), [activeDirectoryRows, selectedCourse])
 
   const existingIndividualEntry = useMemo(() => {
     if (!activeIndividualTarget || !progressDate) return null
@@ -384,19 +357,18 @@ export default function StudentProgress() {
     }
   }
 
-  async function handleSaveBatch(event) {
+  async function handleSaveCourse(event) {
     event.preventDefault()
     if (!selectedCourse) { setFormError('Select a course.'); return }
-    if (!selectedBatch) { setFormError('Select a batch / timeslot.'); return }
     const baseErr = validateActivityFields()
     if (baseErr) { setFormError(baseErr); return }
-    const chosen = eligibleBatchStudents.filter((student) => selectedBatchPairs.includes(student.pairKey))
+    const chosen = eligibleCourseStudents.filter((student) => selectedBatchPairs.includes(student.pairKey))
     if (chosen.length === 0) {
-      setFormError('Select at least one active student in this batch.')
+      setFormError('Select at least one active student in this course.')
       return
     }
 
-    const entries = []
+    const groupedByBatch = new Map()
     for (const student of chosen) {
       const studentInput = batchStudentInputs[student.pairKey] || {
         attendanceStatus: 'present',
@@ -430,7 +402,7 @@ export default function StudentProgress() {
         }
       }
 
-      entries.push({
+      const entry = {
         sourceStudentKey: student.sourceStudentKey,
         sourceEnrollmentKey: student.sourceEnrollmentKey,
         attendanceStatus: studentInput.attendanceStatus,
@@ -440,28 +412,44 @@ export default function StudentProgress() {
         homeworkDetails: activityTypes.includes('homework') ? homework : null,
         participationDetails: activityTypes.includes('participation') ? participation : null,
         teacherRemarks: teacherRemarks.trim(),
-      })
+      }
+
+      const existingGroup = groupedByBatch.get(student.batchId) || {
+        timeslot: student.timeslot,
+        batchId: student.batchId,
+        entries: [],
+      }
+      existingGroup.entries.push(entry)
+      groupedByBatch.set(student.batchId, existingGroup)
     }
 
     setSaving(true)
     setFormError('')
     try {
-      const result = await saveStudentProgressEntries({
-        sourceCourseKey: selectedCourse.sourceCourseKey,
-        courseName: selectedCourse.name,
-        timeslot: selectedBatch.timeslot,
-        batchId,
-        progressDate,
-        entries,
-        allowUpdate: allowBatchUpdate,
-      })
-      toast.success(`Batch saved: ${result.created} created, ${result.updated} updated, ${result.skipped.length} skipped.`)
+      let totalCreated = 0
+      let totalUpdated = 0
+      let totalSkipped = 0
+      for (const group of groupedByBatch.values()) {
+        const result = await saveStudentProgressEntries({
+          sourceCourseKey: selectedCourse.sourceCourseKey,
+          courseName: selectedCourse.name,
+          timeslot: group.timeslot,
+          batchId: group.batchId,
+          progressDate,
+          entries: group.entries,
+          allowUpdate: allowBatchUpdate,
+        })
+        totalCreated += result.created
+        totalUpdated += result.updated
+        totalSkipped += result.skipped.length
+      }
+      toast.success(`Course progress saved: ${totalCreated} created, ${totalUpdated} updated, ${totalSkipped} skipped.`)
       setSelectedBatchPairs([])
       setBatchStudentInputs({})
       await refreshSavedEntries()
     } catch (saveError) {
-      setFormError(saveError.message || 'Unable to save batch progress.')
-      toast.error(saveError.message || 'Unable to save batch progress.')
+      setFormError(saveError.message || 'Unable to save course progress.')
+      toast.error(saveError.message || 'Unable to save course progress.')
     } finally {
       setSaving(false)
     }
@@ -690,11 +678,11 @@ export default function StudentProgress() {
           <button
             type="button"
             role="tab"
-            aria-selected={mode === 'batch'}
-            className={`weekly-tab ${mode === 'batch' ? 'weekly-tab-active' : ''}`}
-            onClick={() => { setMode('batch'); setFormError('') }}
+            aria-selected={mode === 'course'}
+            className={`weekly-tab ${mode === 'course' ? 'weekly-tab-active' : ''}`}
+            onClick={() => { setMode('course'); setFormError('') }}
           >
-            <Users size={15} /> Batch Entry (Common Activity)
+            <Users size={15} /> Course Entry (Common Activity)
           </button>
         </div>
 
@@ -867,23 +855,22 @@ export default function StudentProgress() {
             </section>
           )
         ) : (
-          <form className="panel assessment-form" onSubmit={handleSaveBatch} noValidate>
+          <form className="panel assessment-form" onSubmit={handleSaveCourse} noValidate>
             <div className="panel-heading">
               <div>
-                <span className="eyebrow">BATCH ENTRY</span>
-                <h2>Record common batch activity</h2>
+                <span className="eyebrow">COURSE ENTRY</span>
+                <h2>Record common course activity</h2>
               </div>
               <span className="status-pill status-blue">MULTI-STUDENT</span>
             </div>
 
-            <div className="weekly-gen-fields">
+            <div className="assessment-fields">
               <label className="field-block">
                 <span>Course</span>
                 <select
                   value={sourceCourseKey}
                   onChange={(event) => {
                     setSourceCourseKey(event.target.value)
-                    setBatchId('')
                     setSelectedBatchPairs([])
                   }}
                   required
@@ -892,25 +879,6 @@ export default function StudentProgress() {
                   {courses.map((course) => (
                     <option key={course.sourceCourseKey} value={course.sourceCourseKey}>
                       {course.name.trim()}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="field-block">
-                <span>Batch / timeslot</span>
-                <select
-                  value={batchId}
-                  onChange={(event) => {
-                    setBatchId(event.target.value)
-                    setSelectedBatchPairs([])
-                  }}
-                  disabled={!selectedCourse}
-                  required
-                >
-                  <option value="">Select a batch</option>
-                  {availableBatches.map((batch) => (
-                    <option key={makeBatchId(batch)} value={makeBatchId(batch)}>
-                      {batch.timeslot} · {getEligibleStudents(batch).length} active
                     </option>
                   ))}
                 </select>
@@ -932,12 +900,12 @@ export default function StudentProgress() {
             <section className="progress-batch-box">
               <div className="assessment-results-heading">
                 <div>
-                  <b>Select active students for batch entry</b>
-                  <small>Common topic/homework applies to selected students; marks &amp; remarks stay individual per student.</small>
+                  <b>Select active students in this course</b>
+                  <small>Shows all active enrollments across timeslots; marks &amp; remarks stay individual per student.</small>
                 </div>
-                {eligibleBatchStudents.length > 0 && (
+                {eligibleCourseStudents.length > 0 && (
                   <div className="wa-step-actions">
-                    <button type="button" className="button button-secondary report-view-button" onClick={() => setSelectedBatchPairs(eligibleBatchStudents.map((s) => s.pairKey))}>
+                    <button type="button" className="button button-secondary report-view-button" onClick={() => setSelectedBatchPairs(eligibleCourseStudents.map((s) => s.pairKey))}>
                       Select all
                     </button>
                     <button type="button" className="button button-secondary report-view-button" onClick={() => setSelectedBatchPairs([])}>
@@ -947,10 +915,10 @@ export default function StudentProgress() {
                 )}
               </div>
 
-              {!selectedBatch ? (
-                <div className="assessment-inline-empty">Select a course and batch to load active eligible students.</div>
-              ) : eligibleBatchStudents.length === 0 ? (
-                <div className="assessment-inline-empty">No active students with active enrollments were found in this batch.</div>
+              {!selectedCourse ? (
+                <div className="assessment-inline-empty">Select a course to load all active eligible students.</div>
+              ) : eligibleCourseStudents.length === 0 ? (
+                <div className="assessment-inline-empty">No active students with active enrollments were found in this course.</div>
               ) : (
                 <div className="table-scroll assessment-results-scroll">
                   <table className="assessment-results-table">
@@ -958,12 +926,13 @@ export default function StudentProgress() {
                       <tr>
                         <th>INCLUDE</th>
                         <th>STUDENT</th>
+                        <th>BATCH / TIMESLOT</th>
                         <th>ATTENDANCE</th>
                         {activityTypes.includes('assessment') && <><th>RESULT</th><th>MARKS</th><th>ASSESSMENT REMARKS</th></>}
                       </tr>
                     </thead>
                     <tbody>
-                      {eligibleBatchStudents.map((student) => {
+                      {eligibleCourseStudents.map((student) => {
                         const checked = selectedBatchPairs.includes(student.pairKey)
                         const input = batchStudentInputs[student.pairKey] || {
                           attendanceStatus: 'present',
@@ -983,6 +952,7 @@ export default function StudentProgress() {
                             />
                           </td>
                           <td><div className="student-identity"><b>{student.name || '—'}</b><small>{student.studentId || '—'}</small></div></td>
+                          <td className="report-nowrap">{student.timeslot}</td>
                           <td>
                             <select value={input.attendanceStatus} onChange={(e) => updateBatchStudentInput(student.pairKey, 'attendanceStatus', e.target.value)}>
                               {ATTENDANCE_STATUSES.map((status) => <option key={status} value={status}>{status.charAt(0).toUpperCase() + status.slice(1)}</option>)}
@@ -1034,7 +1004,7 @@ export default function StudentProgress() {
 
             <label className="field-block" style={{ marginTop: 14 }}>
               <span>Overall daily teacher remarks (optional)</span>
-              <textarea rows="2" maxLength={1500} value={teacherRemarks} onChange={(e) => setTeacherRemarks(e.target.value)} placeholder="Any general observation for the batch" />
+              <textarea rows="2" maxLength={1500} value={teacherRemarks} onChange={(e) => setTeacherRemarks(e.target.value)} placeholder="Any general observation for the course session" />
             </label>
 
             {formError && <p className="form-error-message" role="alert">{formError}</p>}
@@ -1042,7 +1012,7 @@ export default function StudentProgress() {
             <div className="assessment-submit-row">
               <small>All selected activities are saved together as one unified record per student, enrollment, and date.</small>
               <button className="button button-primary" type="submit" disabled={saving}>
-                <Save size={15} /> {saving ? 'Saving…' : 'Save Batch Progress'}
+                <Save size={15} /> {saving ? 'Saving…' : 'Save Course Progress'}
               </button>
             </div>
           </form>
