@@ -16,6 +16,17 @@ function pairKey(item) {
   return JSON.stringify([item.sourceStudentKey, item.sourceEnrollmentKey])
 }
 
+function isActive(value) {
+  return typeof value === 'string' && value.trim().toLowerCase() === 'active'
+}
+
+function hasActiveStudent(batch) {
+  return (batch?.students || []).some((student) => (
+    isActive(student?.status)
+    && (student?.enrollments || []).some((enrollment) => isActive(enrollment?.courseStatus))
+  ))
+}
+
 export default function WeeklyReportGenerator({
   catalog,
   defaultPeriod,
@@ -23,50 +34,70 @@ export default function WeeklyReportGenerator({
 }) {
   const [weekStartDate, setWeekStartDate] = useState(defaultPeriod?.weekStartDate || '')
   const [weekEndDate, setWeekEndDate] = useState(defaultPeriod?.weekEndDate || '')
-  const [sourceCourseKey, setSourceCourseKey] = useState('')
-  const [selectedBatchId, setSelectedBatchId] = useState('')
-  const [targetStatus, setTargetStatus] = useState('draft')
-  const [overwriteDrafts, setOverwriteDrafts] = useState(false)
 
   const [previews, setPreviews] = useState([])
   const [feedbackByKey, setFeedbackByKey] = useState({})
   const [loadingPreview, setLoadingPreview] = useState(false)
   const [saving, setSaving] = useState(false)
+  const [progressLabel, setProgressLabel] = useState('')
   const [error, setError] = useState('')
   const [hasPreviewed, setHasPreviewed] = useState(false)
   const [summaryBanner, setSummaryBanner] = useState(null)
 
-  const courses = useMemo(() => (catalog.courses || []).filter((course) => course.enrollmentCount !== null), [catalog.courses])
-  const selectedCourse = courses.find((course) => course.sourceCourseKey === sourceCourseKey)
-  const availableBatches = useMemo(() => (catalog.batches || []).filter((batch) => (
-    selectedCourse && batch.courseName === selectedCourse.name
-  )), [catalog.batches, selectedCourse])
-  const selectedBatch = availableBatches.find((batch) => batchId(batch) === selectedBatchId)
+  const targetBatches = useMemo(() => {
+    const validCourses = new Map(
+      (catalog.courses || [])
+        .filter((course) => course.enrollmentCount !== null)
+        .map((course) => [course.name, course]),
+    )
+    const pairs = []
+    for (const batch of catalog.batches || []) {
+      const course = validCourses.get(batch.courseName)
+      if (!course || !hasActiveStudent(batch)) continue
+      pairs.push({
+        sourceCourseKey: course.sourceCourseKey,
+        courseName: course.name,
+        timeslot: batch.timeslot,
+        batchId: batchId(batch),
+      })
+    }
+    return pairs
+  }, [catalog.batches, catalog.courses])
 
-  function buildPayload() {
+  function validateDates() {
+    if (!weekStartDate || !weekEndDate) return 'Select both week start and end dates.'
+    if (weekStartDate > weekEndDate) return 'Week start date cannot be after week end date.'
+    if (targetBatches.length === 0) return 'No active courses with active students were found.'
+    return ''
+  }
+
+  function buildBatchPayload(target, status = 'draft') {
     return {
       weekStartDate,
       weekEndDate,
-      sourceCourseKey: selectedCourse?.sourceCourseKey || '',
-      courseName: selectedCourse?.name || '',
-      timeslot: selectedBatch?.timeslot || '',
-      batchId: selectedBatchId,
-      status: targetStatus,
-      overwriteDrafts,
+      sourceCourseKey: target.sourceCourseKey,
+      courseName: target.courseName,
+      timeslot: target.timeslot,
+      batchId: target.batchId,
+      status,
+      overwriteDrafts: false,
     }
   }
 
-  function validateForm() {
-    if (!weekStartDate || !weekEndDate) return 'Select both week start and end dates.'
-    if (weekStartDate > weekEndDate) return 'Week start date cannot be after week end date.'
-    if (!selectedCourse) return 'Select a course.'
-    if (!selectedBatch) return 'Select a batch / timeslot.'
-    return ''
+  async function runPreviewAll() {
+    const collected = []
+    for (let index = 0; index < targetBatches.length; index += 1) {
+      const target = targetBatches[index]
+      setProgressLabel(`Previewing ${index + 1} of ${targetBatches.length}…`)
+      const result = await previewWeeklyReports(buildBatchPayload(target))
+      collected.push(...(result.previews || []))
+    }
+    return collected
   }
 
   async function handlePreview(event) {
     event?.preventDefault()
-    const message = validateForm()
+    const message = validateDates()
     if (message) {
       setError(message)
       return
@@ -75,11 +106,11 @@ export default function WeeklyReportGenerator({
     setError('')
     setSummaryBanner(null)
     try {
-      const result = await previewWeeklyReports(buildPayload())
-      setPreviews(result.previews)
+      const allPreviews = await runPreviewAll()
+      setPreviews(allPreviews)
       setHasPreviewed(true)
       const nextFeedback = {}
-      for (const item of result.previews) {
+      for (const item of allPreviews) {
         const key = pairKey(item)
         nextFeedback[key] = item.instructorFeedback || ''
       }
@@ -88,11 +119,12 @@ export default function WeeklyReportGenerator({
       setError(requestError.message || 'Unable to preview weekly reports.')
     } finally {
       setLoadingPreview(false)
+      setProgressLabel('')
     }
   }
 
-  async function handleGenerate() {
-    const message = validateForm()
+  async function handleGenerateAll() {
+    const message = validateDates()
     if (message) {
       setError(message)
       return
@@ -100,41 +132,61 @@ export default function WeeklyReportGenerator({
     setSaving(true)
     setError('')
     setSummaryBanner(null)
+
+    let created = 0
+    let updated = 0
+    const skipped = []
+    const failed = []
+
     try {
-      const result = await generateWeeklyReports({
-        ...buildPayload(),
-        feedbackByKey,
-      })
-      setSummaryBanner({
-        created: result.created,
-        updated: result.updated,
-        skipped: result.skipped,
-      })
-      toast.success(`Saved ${result.created} new and updated ${result.updated} draft report(s).`)
-      onGenerated?.(result)
-      // Refresh preview state so status badges and skip notices match Firestore.
-      const refreshed = await previewWeeklyReports(buildPayload())
-      setPreviews(refreshed.previews)
-      setHasPreviewed(true)
+      for (let index = 0; index < targetBatches.length; index += 1) {
+        const target = targetBatches[index]
+        setProgressLabel(`Generating ${index + 1} of ${targetBatches.length}…`)
+        try {
+          const result = await generateWeeklyReports({
+            ...buildBatchPayload(target, 'draft'),
+            feedbackByKey,
+          })
+          created += result.created || 0
+          updated += result.updated || 0
+          if (Array.isArray(result.skipped)) skipped.push(...result.skipped)
+        } catch (batchError) {
+          failed.push(`${target.courseName.trim()}: ${batchError.message || 'failed'}`)
+        }
+      }
+
+      setSummaryBanner({ created, updated, skipped, failed })
+      if (failed.length > 0) {
+        toast.error(`Generated with ${failed.length} error(s). ${created} created, ${skipped.length} skipped.`)
+      } else {
+        toast.success(`Weekly reports generated: ${created} created, ${skipped.length} skipped.`)
+      }
+      onGenerated?.({ created, updated, skipped })
+
+      if (hasPreviewed) {
+        const refreshed = await runPreviewAll()
+        setPreviews(refreshed)
+      }
     } catch (saveError) {
-      setError(saveError.message || 'Unable to save weekly reports.')
-      toast.error(saveError.message || 'Unable to save weekly reports.')
+      setError(saveError.message || 'Unable to generate weekly reports.')
+      toast.error(saveError.message || 'Unable to generate weekly reports.')
     } finally {
       setSaving(false)
+      setProgressLabel('')
     }
   }
 
   return <section className="weekly-generator-stack">
-    <form className="panel assessment-form" onSubmit={handlePreview} noValidate>
+    <form className="panel assessment-form" onSubmit={(event) => { event.preventDefault(); handleGenerateAll() }} noValidate>
       <div className="panel-heading">
         <div>
-          <span className="eyebrow">REPORT GENERATION</span>
+          <span className="eyebrow">ONE-CLICK REPORT GENERATION</span>
           <h2>Generate weekly parent reports</h2>
         </div>
-        <span className="status-pill status-blue">SAVED TO PULSE</span>
+        <span className="status-pill status-blue">ALL ACTIVE COURSES</span>
       </div>
 
-      <div className="weekly-gen-fields">
+      <div className="assessment-fields">
         <label className="field-block">
           <span>Week start date</span>
           <input
@@ -163,97 +215,43 @@ export default function WeeklyReportGenerator({
             required
           />
         </label>
-        <label className="field-block">
-          <span>Course</span>
-          <select
-            value={sourceCourseKey}
-            onChange={(event) => {
-              setSourceCourseKey(event.target.value)
-              setSelectedBatchId('')
-              setPreviews([])
-              setHasPreviewed(false)
-              setSummaryBanner(null)
-            }}
-            required
-          >
-            <option value="">Select a course</option>
-            {courses.map((course) => (
-              <option key={course.sourceCourseKey} value={course.sourceCourseKey}>
-                {course.name.trim()}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="field-block">
-          <span>Batch / timeslot</span>
-          <select
-            value={selectedBatchId}
-            onChange={(event) => {
-              setSelectedBatchId(event.target.value)
-              setPreviews([])
-              setHasPreviewed(false)
-              setSummaryBanner(null)
-            }}
-            disabled={!selectedCourse}
-            required
-          >
-            <option value="">Select a batch</option>
-            {availableBatches.map((batch) => (
-              <option key={batchId(batch)} value={batchId(batch)}>
-                {batch.timeslot}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="field-block">
-          <span>Save status</span>
-          <select
-            value={targetStatus}
-            onChange={(event) => setTargetStatus(event.target.value)}
-          >
-            <option value="draft">Draft</option>
-            <option value="generated">Generated (ready for review)</option>
-          </select>
-        </label>
       </div>
-
-      <label className="weekly-checkbox-row">
-        <input
-          type="checkbox"
-          checked={overwriteDrafts}
-          onChange={(event) => {
-            setOverwriteDrafts(event.target.checked)
-            setHasPreviewed(false)
-          }}
-        />
-        <span>Regenerate existing Draft / Generated reports (Approved and Sent reports are always protected and never overwritten)</span>
-      </label>
 
       {error && <p className="form-error-message" role="alert">{error}</p>}
 
       {summaryBanner && <div className="weekly-summary-banner" role="status">
-        <b>Generation complete:</b> {summaryBanner.created} created, {summaryBanner.updated} regenerated, {summaryBanner.skipped.length} skipped.
+        <b>Generation complete:</b> {summaryBanner.created} created, {summaryBanner.updated} updated, {summaryBanner.skipped.length} skipped.
         {summaryBanner.skipped.length > 0 && (
           <small>
-            {summaryBanner.skipped.map((item) => `${item.studentName || 'Student'}: ${item.reason}`).join(' · ')}
+            Existing reports were kept safe and not overwritten.
+          </small>
+        )}
+        {summaryBanner.failed?.length > 0 && (
+          <small style={{ color: 'var(--danger-text)' }}>
+            Errors: {summaryBanner.failed.join(' · ')}
           </small>
         )}
       </div>}
 
       <div className="assessment-submit-row">
-        <small>Reports are generated from live source enrollments and Pulse assessments. No parent contact numbers are stored or returned.</small>
+        <small>Generates draft reports for all eligible students in your scope for the selected week. Approved and Sent reports are never overwritten.</small>
         <div className="weekly-gen-actions">
-          <button className="button button-secondary" type="submit" disabled={loadingPreview || saving}>
-            {loadingPreview ? <LoaderCircle size={15} className="spin" /> : <Eye size={15} />} Preview reports
+          <button
+            className="button button-secondary"
+            type="button"
+            onClick={handlePreview}
+            disabled={loadingPreview || saving}
+          >
+            {loadingPreview ? <LoaderCircle size={15} className="spin" /> : <Eye size={15} />}
+            {loadingPreview && progressLabel ? progressLabel : 'Preview'}
           </button>
           <button
             className="button button-primary"
-            type="button"
-            onClick={handleGenerate}
-            disabled={saving || loadingPreview || !selectedBatch}
+            type="submit"
+            disabled={saving || loadingPreview}
           >
             {saving ? <LoaderCircle size={15} className="spin" /> : <FilePlus2 size={15} />}
-            {saving ? 'Saving…' : `Save as ${targetStatus === 'draft' ? 'Draft' : 'Generated'}`}
+            {saving ? (progressLabel || 'Generating…') : 'Generate Weekly Reports'}
           </button>
         </div>
       </div>
@@ -261,7 +259,7 @@ export default function WeeklyReportGenerator({
 
     {hasPreviewed && (previews.length === 0 ? (
       <section className="panel assessment-inline-empty">
-        No eligible students within your permitted scope were found for this course and batch.
+        No eligible students within your permitted scope were found for this reporting week.
       </section>
     ) : <div className="weekly-preview-list">
       <div className="panel-heading">
@@ -277,7 +275,7 @@ export default function WeeklyReportGenerator({
         return <div className="weekly-preview-wrapper" key={item.reportId}>
           <div className="weekly-preview-meta">
             <span>
-              <b>{item.studentName || '—'}</b> · {item.studentId || '—'}
+              <b>{item.studentName || '—'}</b> · {item.studentId || '—'} · {item.courseName}
             </span>
             <div className="weekly-preview-badges">
               {item.existingStatus ? (

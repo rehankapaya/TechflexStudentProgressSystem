@@ -6,23 +6,30 @@ function isActive(value) {
   return typeof value === 'string' && value.toLowerCase() === 'active'
 }
 
-function getEligibleStudents(batch) {
+function getEligibleStudentsForCourse(batches) {
   const students = new Map()
-  for (const student of batch?.students || []) {
-    if (!isActive(student.status)) continue
-    const enrollments = student.enrollments.filter((enrollment) => isActive(enrollment.courseStatus))
-    if (enrollments.length === 0) continue
+  for (const batch of batches || []) {
+    const id = batchId(batch)
+    for (const student of batch?.students || []) {
+      if (!isActive(student.status)) continue
+      const enrollments = student.enrollments.filter((enrollment) => isActive(enrollment.courseStatus))
+      if (enrollments.length === 0) continue
 
-    const existing = students.get(student.sourceStudentKey)
-    if (existing) {
-      existing.sourceEnrollmentKeys.push(...enrollments.map((enrollment) => enrollment.sourceEnrollmentKey))
-    } else {
-      students.set(student.sourceStudentKey, {
-        sourceStudentKey: student.sourceStudentKey,
-        studentId: student.studentId,
-        name: student.name,
-        sourceEnrollmentKeys: enrollments.map((enrollment) => enrollment.sourceEnrollmentKey),
-      })
+      const rowKey = `${id}:${student.sourceStudentKey}`
+      const existing = students.get(rowKey)
+      if (existing) {
+        existing.sourceEnrollmentKeys.push(...enrollments.map((enrollment) => enrollment.sourceEnrollmentKey))
+      } else {
+        students.set(rowKey, {
+          rowKey,
+          sourceStudentKey: student.sourceStudentKey,
+          studentId: student.studentId,
+          name: student.name,
+          batchId: id,
+          timeslot: batch.timeslot,
+          sourceEnrollmentKeys: enrollments.map((enrollment) => enrollment.sourceEnrollmentKey),
+        })
+      }
     }
   }
   return [...students.values()]
@@ -36,7 +43,6 @@ function initialForm() {
   return {
     title: '',
     sourceCourseKey: '',
-    batchId: '',
     assessmentDate: new Date().toISOString().slice(0, 10),
     assessmentType: ASSESSMENT_TYPES[0],
     totalMarks: '',
@@ -77,8 +83,7 @@ export default function AssessmentEntryForm({ catalog, saving, onSubmit }) {
   const availableBatches = useMemo(() => catalog.batches.filter((batch) => (
     selectedCourse && batch.courseName === selectedCourse.name
   )), [catalog.batches, selectedCourse])
-  const selectedBatch = availableBatches.find((batch) => batchId(batch) === form.batchId)
-  const eligibleStudents = useMemo(() => getEligibleStudents(selectedBatch), [selectedBatch])
+  const eligibleStudents = useMemo(() => getEligibleStudentsForCourse(availableBatches), [availableBatches])
   const totalMarks = Number(form.totalMarks)
 
   function updateForm(field, value) {
@@ -89,12 +94,12 @@ export default function AssessmentEntryForm({ catalog, saving, onSubmit }) {
 
   function updateStudentResult(student, field, value) {
     setStudentResults((current) => {
-      const previous = current[student.sourceStudentKey] || initialStudentResult(student)
+      const previous = current[student.rowKey] || initialStudentResult(student)
       const next = { ...previous, [field]: value }
       if (field === 'resultStatus' && value === 'absent') next.obtainedMarks = ''
-      return { ...current, [student.sourceStudentKey]: next }
+      return { ...current, [student.rowKey]: next }
     })
-    setErrors((current) => ({ ...current, [student.sourceStudentKey]: '' }))
+    setErrors((current) => ({ ...current, [student.rowKey]: '' }))
     setSubmitError('')
   }
 
@@ -103,50 +108,57 @@ export default function AssessmentEntryForm({ catalog, saving, onSubmit }) {
     const nextErrors = {}
     if (!form.title.trim()) nextErrors.title = 'Assessment title is required.'
     if (!form.sourceCourseKey) nextErrors.sourceCourseKey = 'Select a course.'
-    if (!form.batchId) nextErrors.batchId = 'Select a batch.'
     if (!form.assessmentDate) nextErrors.assessmentDate = 'Select an assessment date.'
     if (!Number.isFinite(totalMarks) || totalMarks <= 0) nextErrors.totalMarks = 'Total marks must be greater than zero.'
-    if (eligibleStudents.length === 0) nextErrors.batchId = 'Choose a batch with active eligible students.'
+    if (selectedCourse && eligibleStudents.length === 0) nextErrors.sourceCourseKey = 'Choose a course with active eligible students.'
     for (const student of eligibleStudents) {
-      const entry = studentResults[student.sourceStudentKey] || initialStudentResult(student)
+      const entry = studentResults[student.rowKey] || initialStudentResult(student)
       const message = resultError(entry, totalMarks)
-      if (message) nextErrors[student.sourceStudentKey] = message
+      if (message) nextErrors[student.rowKey] = message
       if (!student.sourceEnrollmentKeys.includes(entry.sourceEnrollmentKey)) {
-        nextErrors[student.sourceStudentKey] = 'Select a valid source enrollment.'
+        nextErrors[student.rowKey] = 'Select a valid source enrollment.'
       }
     }
     setErrors(nextErrors)
     setSubmitError('')
     if (Object.values(nextErrors).some(Boolean)) return
 
-    const payload = {
-      title: form.title.trim(),
-      sourceCourseKey: selectedCourse.sourceCourseKey,
-      courseName: selectedCourse.name,
-      batchId: form.batchId,
-      timeslot: selectedBatch.timeslot,
-      assessmentDate: form.assessmentDate,
-      assessmentType: form.assessmentType,
-      totalMarks,
-      description: form.description.trim(),
-      results: eligibleStudents.map((student) => {
-        const entry = studentResults[student.sourceStudentKey] || initialStudentResult(student)
-        return {
-          sourceStudentKey: student.sourceStudentKey,
-          sourceEnrollmentKey: entry.sourceEnrollmentKey,
-          resultStatus: entry.resultStatus,
-          obtainedMarks: entry.resultStatus === 'absent' ? null : Number(entry.obtainedMarks),
-          remarks: entry.remarks.trim(),
-        }
-      }),
+    const groupedByBatch = new Map()
+    for (const student of eligibleStudents) {
+      const entry = studentResults[student.rowKey] || initialStudentResult(student)
+      const group = groupedByBatch.get(student.batchId) || {
+        batchId: student.batchId,
+        timeslot: student.timeslot,
+        results: [],
+      }
+      group.results.push({
+        sourceStudentKey: student.sourceStudentKey,
+        sourceEnrollmentKey: entry.sourceEnrollmentKey,
+        resultStatus: entry.resultStatus,
+        obtainedMarks: entry.resultStatus === 'absent' ? null : Number(entry.obtainedMarks),
+        remarks: entry.remarks.trim(),
+      })
+      groupedByBatch.set(student.batchId, group)
     }
 
     try {
-      await onSubmit(payload)
+      for (const group of groupedByBatch.values()) {
+        await onSubmit({
+          title: form.title.trim(),
+          sourceCourseKey: selectedCourse.sourceCourseKey,
+          courseName: selectedCourse.name,
+          batchId: group.batchId,
+          timeslot: group.timeslot,
+          assessmentDate: form.assessmentDate,
+          assessmentType: form.assessmentType,
+          totalMarks,
+          description: form.description.trim(),
+          results: group.results,
+        })
+      }
       setForm((current) => ({
         ...initialForm(),
         sourceCourseKey: current.sourceCourseKey,
-        batchId: current.batchId,
       }))
       setStudentResults({})
       setErrors({})
@@ -177,28 +189,14 @@ export default function AssessmentEntryForm({ catalog, saving, onSubmit }) {
           value={form.sourceCourseKey}
           onChange={(event) => {
             setStudentResults({})
-            setForm((current) => ({ ...current, sourceCourseKey: event.target.value, batchId: '' }))
-            setErrors((current) => ({ ...current, sourceCourseKey: '', batchId: '' }))
+            setForm((current) => ({ ...current, sourceCourseKey: event.target.value }))
+            setErrors((current) => ({ ...current, sourceCourseKey: '' }))
             setSubmitError('')
           }}
           required
         ><option value="">Select a course</option>{courses.map((course) => (
           <option key={course.sourceCourseKey} value={course.sourceCourseKey}>{course.name.trim()}</option>
         ))}</select>{errors.sourceCourseKey && <small className="field-error">{errors.sourceCourseKey}</small>}</label>
-        <label className="field-block"><span>Batch (course + timeslot)</span><select
-          value={form.batchId}
-          onChange={(event) => {
-            setStudentResults({})
-            updateForm('batchId', event.target.value)
-          }}
-          disabled={!selectedCourse}
-          required
-        ><option value="">Select a batch</option>{availableBatches.map((batch) => {
-          const eligibleCount = getEligibleStudents(batch).length
-          return <option key={batchId(batch)} value={batchId(batch)}>
-            {batch.timeslot} · {eligibleCount} eligible
-          </option>
-        })}</select>{errors.batchId && <small className="field-error">{errors.batchId}</small>}</label>
         <label className="field-block"><span>Assessment date</span><input
           className="assessment-input"
           type="date"
@@ -226,16 +224,15 @@ export default function AssessmentEntryForm({ catalog, saving, onSubmit }) {
 
       <div className="assessment-results-heading">
         <div><b>Student results</b><small>Only active students with active enrollments are eligible for progress tracking.</small></div>
-        {selectedBatch && <span className="status-pill status-neutral">{eligibleStudents.length} STUDENTS</span>}
+        {selectedCourse && <span className="status-pill status-neutral">{eligibleStudents.length} STUDENTS</span>}
       </div>
-      {!form.batchId ? <div className="table-placeholder-body"><ClipboardCheck size={19} /><span>Select a course and batch to load eligible students.</span></div>
-        : availableBatches.length === 0 ? <div className="assessment-inline-empty">No batch groups are available for this course.</div>
-        : eligibleStudents.length === 0 ? <div className="assessment-inline-empty">No active eligible students are enrolled in this batch.</div>
+      {!selectedCourse ? <div className="table-placeholder-body"><ClipboardCheck size={19} /><span>Select a course to load eligible students.</span></div>
+        : eligibleStudents.length === 0 ? <div className="assessment-inline-empty">No active eligible students are enrolled in this course.</div>
           : <div className="table-scroll assessment-results-scroll">
             <table className="assessment-results-table">
               <thead><tr><th>STUDENT</th><th>RESULT</th><th>OBTAINED</th><th>PERCENTAGE</th><th>INSTRUCTOR REMARKS</th></tr></thead>
               <tbody>{eligibleStudents.map((student) => {
-                const entry = studentResults[student.sourceStudentKey] || initialStudentResult(student)
+                const entry = studentResults[student.rowKey] || initialStudentResult(student)
                 const markValue = Number(entry.obtainedMarks)
                 const percentage = entry.resultStatus === 'present'
                   && entry.obtainedMarks !== ''
@@ -243,7 +240,7 @@ export default function AssessmentEntryForm({ catalog, saving, onSubmit }) {
                   && totalMarks > 0
                   ? `${((markValue / totalMarks) * 100).toFixed(2)}%`
                   : '—'
-                return <tr key={student.sourceStudentKey}>
+                return <tr key={student.rowKey}>
                   <td><div className="student-identity"><b>{student.name || '—'}</b><small>{student.studentId || '—'}</small>
                     {student.sourceEnrollmentKeys.length > 1 && <select
                       className="assessment-enrollment-select"
@@ -265,7 +262,7 @@ export default function AssessmentEntryForm({ catalog, saving, onSubmit }) {
                     disabled={entry.resultStatus === 'absent'}
                     onChange={(event) => updateStudentResult(student, 'obtainedMarks', event.target.value)}
                     aria-label={`Obtained marks for ${student.name || student.studentId}`}
-                  />{errors[student.sourceStudentKey] && <small className="field-error">{errors[student.sourceStudentKey]}</small>}</td>
+                  />{errors[student.rowKey] && <small className="field-error">{errors[student.rowKey]}</small>}</td>
                   <td>{percentage}</td>
                   <td><input
                     className="assessment-remarks-input"
@@ -282,7 +279,7 @@ export default function AssessmentEntryForm({ catalog, saving, onSubmit }) {
       {submitError && <p className="form-error-message" role="alert">{submitError}</p>}
       <div className="assessment-submit-row">
         <small>Results are recorded in Pulse; source student and course records remain unchanged.</small>
-        <button className="button button-primary" type="submit" disabled={saving || !selectedBatch || eligibleStudents.length === 0}>
+        <button className="button button-primary" type="submit" disabled={saving || !selectedCourse || eligibleStudents.length === 0}>
           {saving ? 'Saving…' : 'Save assessment'}
         </button>
       </div>

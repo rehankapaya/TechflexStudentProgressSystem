@@ -261,7 +261,7 @@ export default function WeeklyParentReports() {
     {listData.scope?.mode === 'owned-reports' && !loading && !error && (
       <div className="report-scope-note" role="status">
         <UserCheck size={16} />
-        <span>Showing only reports and eligible students within your instructor scope (assessments you created).</span>
+        <span>Showing only reports and eligible students within your instructor scope (progress entries and assessments you created).</span>
       </div>
     )}
 
