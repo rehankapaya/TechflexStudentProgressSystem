@@ -3283,6 +3283,81 @@ tbody tr:last-child td {
   flex: none;
 }
 
+.active-directory-header h2 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 800;
+  color: var(--ink);
+}
+
+.active-directory-filters {
+  display: grid;
+  grid-template-columns: minmax(220px, 1.8fr) minmax(190px, 1fr);
+  gap: 12px;
+  padding: 14px 0 16px;
+}
+
+.active-directory-course-filter select {
+  height: 40px;
+  width: 100%;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 13px;
+  padding: 0 11px;
+}
+
+.active-directory-course-filter select:focus {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.14);
+  outline: 0;
+}
+
+.active-students-table {
+  min-width: 720px;
+}
+
+.preselected-student-card {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  padding: 14px 16px;
+  margin-bottom: 16px;
+  background: var(--primary-soft);
+  border: 1px solid var(--primary-border);
+  border-radius: var(--radius-lg);
+}
+
+.preselected-student-card > div {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+
+.preselected-student-card small {
+  font-size: 10.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: #1E40AF;
+}
+
+.preselected-student-card b {
+  font-size: 13.5px;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 760px) {
+  .active-directory-filters { grid-template-columns: 1fr; }
+  .preselected-student-card { grid-template-columns: 1fr 1fr; }
+}
+
+@media (max-width: 480px) {
+  .preselected-student-card { grid-template-columns: 1fr; }
+}
+
 .unified-progress-stack {
   display: grid;
   gap: 18px;

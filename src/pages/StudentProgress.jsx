@@ -2,11 +2,13 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
   AlertTriangle,
+  ArrowLeft,
   BookOpen,
   ClipboardCheck,
   Edit3,
   History,
   MessageSquare,
+  Plus,
   RefreshCw,
   Save,
   Search,
@@ -32,6 +34,11 @@ import {
   saveStudentProgressEntries,
   updateStudentProgressEntry,
 } from '../services/studentProgressService'
+import {
+  buildActiveStudentDirectory,
+  filterActiveStudentDirectory,
+  getDirectoryCourseOptions,
+} from '../utils/activeStudentDirectory'
 
 const ACTIVITY_ICONS = {
   learning_activity: BookOpen,
@@ -41,7 +48,7 @@ const ACTIVITY_ICONS = {
 }
 
 function isActive(value) {
-  return typeof value === 'string' && value.toLowerCase() === 'active'
+  return typeof value === 'string' && value.trim().toLowerCase() === 'active'
 }
 
 function makeBatchId(batch) {
@@ -91,12 +98,15 @@ export default function StudentProgress() {
   const [refreshTick, setRefreshTick] = useState(0)
 
   const [mode, setMode] = useState('individual') // 'individual' | 'batch'
-  const [sourceCourseKey, setSourceCourseKey] = useState('')
-  const [batchId, setBatchId] = useState('')
-  const [progressDate, setProgressDate] = useState(() => new Date().toISOString().slice(0, 10))
-  const [selectedPairKey, setSelectedPairKey] = useState('')
-  const [editingEntryId, setEditingEntryId] = useState('')
 
+  // Simplified Individual Student Entry directory filters (preserved across saves!)
+  const [directoryCourseFilter, setDirectoryCourseFilter] = useState('')
+  const [directorySearch, setDirectorySearch] = useState('')
+  const [activeIndividualTarget, setActiveIndividualTarget] = useState(null)
+
+  // Shared entry date & dynamic activity state
+  const [progressDate, setProgressDate] = useState(() => new Date().toISOString().slice(0, 10))
+  const [editingEntryId, setEditingEntryId] = useState('')
   const [attendanceStatus, setAttendanceStatus] = useState('present')
   const [activityTypes, setActivityTypes] = useState(['learning_activity'])
   const [learning, setLearning] = useState(emptyLearning)
@@ -106,7 +116,9 @@ export default function StudentProgress() {
   const [teacherRemarks, setTeacherRemarks] = useState('')
   const [formError, setFormError] = useState('')
 
-  // Batch entry state (individual attendance/marks/remarks per student — never copied across students).
+  // Batch entry workflow (separate, unchanged)
+  const [sourceCourseKey, setSourceCourseKey] = useState('')
+  const [batchId, setBatchId] = useState('')
   const [selectedBatchPairs, setSelectedBatchPairs] = useState([])
   const [batchStudentInputs, setBatchStudentInputs] = useState({})
   const [allowBatchUpdate, setAllowBatchUpdate] = useState(false)
@@ -116,6 +128,15 @@ export default function StudentProgress() {
 
   const reload = useCallback(() => {
     setRefreshTick((tick) => tick + 1)
+  }, [])
+
+  const refreshSavedEntries = useCallback(async () => {
+    try {
+      const res = await fetchStudentProgressEntries()
+      setSavedEntries(res.entries)
+    } catch {
+      toast.error('Progress saved, but history could not refresh. Use Refresh to retry.')
+    }
   }, [])
 
   useEffect(() => {
@@ -141,23 +162,41 @@ export default function StudentProgress() {
     return () => { active = false }
   }, [refreshTick])
 
+  // Active students directory for Individual Student Entry (all active enrollments by default).
+  const activeDirectoryRows = useMemo(() => buildActiveStudentDirectory(catalog), [catalog])
+  const directoryCourseOptions = useMemo(
+    () => getDirectoryCourseOptions(catalog, activeDirectoryRows),
+    [catalog, activeDirectoryRows],
+  )
+  const filteredDirectoryRows = useMemo(
+    () => filterActiveStudentDirectory(activeDirectoryRows, {
+      course: directoryCourseFilter,
+      search: directorySearch,
+    }),
+    [activeDirectoryRows, directoryCourseFilter, directorySearch],
+  )
+  const uniqueActiveStudentCount = useMemo(
+    () => new Set(activeDirectoryRows.map((row) => row.sourceStudentKey)).size,
+    [activeDirectoryRows],
+  )
+
+  // Batch Entry course/batch selectors.
   const courses = useMemo(() => (catalog.courses || []).filter((course) => course.enrollmentCount !== null), [catalog.courses])
   const selectedCourse = courses.find((course) => course.sourceCourseKey === sourceCourseKey)
   const availableBatches = useMemo(() => (catalog.batches || []).filter((batch) => (
     selectedCourse && batch.courseName === selectedCourse.name
   )), [catalog.batches, selectedCourse])
   const selectedBatch = availableBatches.find((batch) => makeBatchId(batch) === batchId)
-  const eligibleStudents = useMemo(() => getEligibleStudents(selectedBatch), [selectedBatch])
-  const selectedStudent = eligibleStudents.find((student) => student.pairKey === selectedPairKey) || null
+  const eligibleBatchStudents = useMemo(() => getEligibleStudents(selectedBatch), [selectedBatch])
 
   const existingIndividualEntry = useMemo(() => {
-    if (!selectedStudent || !progressDate) return null
+    if (!activeIndividualTarget || !progressDate) return null
     return savedEntries.find((entry) => (
-      entry.sourceStudentKey === selectedStudent.sourceStudentKey
-      && entry.sourceEnrollmentKey === selectedStudent.sourceEnrollmentKey
+      entry.sourceStudentKey === activeIndividualTarget.sourceStudentKey
+      && entry.sourceEnrollmentKey === activeIndividualTarget.sourceEnrollmentKey
       && entry.progressDate === progressDate
     )) || null
-  }, [progressDate, savedEntries, selectedStudent])
+  }, [activeIndividualTarget, progressDate, savedEntries])
 
   function toggleActivityType(type) {
     setActivityTypes((current) => (
@@ -178,12 +217,42 @@ export default function StudentProgress() {
     setFormError('')
   }
 
-  function loadEntryIntoForm(entry) {
+  function openAddProgressForRow(row) {
+    if (!row.sourceCourseKey) {
+      toast.error('This course could not be uniquely matched in the source catalog.')
+      return
+    }
+    resetActivityForm()
     setMode('individual')
-    setSourceCourseKey(entry.sourceCourseKey || '')
-    setBatchId(entry.batchId || '')
+    setActiveIndividualTarget(row)
+    window.scrollTo({ top: 0, behavior: 'smooth' })
+  }
+
+  function returnToDirectory() {
+    setActiveIndividualTarget(null)
+    resetActivityForm()
+  }
+
+  function loadEntryIntoForm(entry) {
+    const matchedRow = activeDirectoryRows.find((row) => (
+      row.sourceStudentKey === entry.sourceStudentKey
+      && row.sourceEnrollmentKey === entry.sourceEnrollmentKey
+    ))
+    const target = matchedRow || {
+      pairKey: JSON.stringify([entry.sourceStudentKey, entry.sourceEnrollmentKey]),
+      sourceStudentKey: entry.sourceStudentKey,
+      sourceEnrollmentKey: entry.sourceEnrollmentKey,
+      sourceCourseKey: entry.sourceCourseKey,
+      studentId: entry.studentIdSnapshot || '',
+      name: entry.studentNameSnapshot || '',
+      courseName: entry.courseName || '',
+      timeslot: entry.timeslot || '',
+      batchId: entry.batchId || '',
+    }
+
+    setMode('individual')
+    setActiveIndividualTarget(target)
     setProgressDate(entry.progressDate)
-    setSelectedPairKey(JSON.stringify([entry.sourceStudentKey, entry.sourceEnrollmentKey]))
     setEditingEntryId(entry.progressEntryId)
     setAttendanceStatus(entry.attendanceStatus || 'present')
     setActivityTypes(Array.isArray(entry.activityTypes) ? entry.activityTypes : [])
@@ -219,9 +288,7 @@ export default function StudentProgress() {
     setFormError('')
   }
 
-  function validateCommonFields() {
-    if (!selectedCourse) return 'Select a course.'
-    if (!selectedBatch) return 'Select a batch / timeslot.'
+  function validateActivityFields() {
     if (!progressDate) return 'Select a progress date.'
     if (activityTypes.includes('learning_activity') && !learning.topic.trim()) {
       return 'Enter the topic covered for Class Activity.'
@@ -241,9 +308,9 @@ export default function StudentProgress() {
 
   async function handleSaveIndividual(event) {
     event.preventDefault()
-    const baseErr = validateCommonFields()
+    if (!activeIndividualTarget) return
+    const baseErr = validateActivityFields()
     if (baseErr) { setFormError(baseErr); return }
-    if (!selectedStudent) { setFormError('Select an active student.'); return }
 
     let assessmentPayload = null
     if (activityTypes.includes('assessment')) {
@@ -272,8 +339,8 @@ export default function StudentProgress() {
     }
 
     const entryData = {
-      sourceStudentKey: selectedStudent.sourceStudentKey,
-      sourceEnrollmentKey: selectedStudent.sourceEnrollmentKey,
+      sourceStudentKey: activeIndividualTarget.sourceStudentKey,
+      sourceEnrollmentKey: activeIndividualTarget.sourceEnrollmentKey,
       attendanceStatus,
       activityTypes,
       learningActivity: activityTypes.includes('learning_activity') ? learning : null,
@@ -292,21 +359,23 @@ export default function StudentProgress() {
           progressEntryId: targetEditId,
           ...entryData,
         })
-        toast.success(`Updated progress entry for ${selectedStudent.name}.`)
+        toast.success(`Updated progress for ${activeIndividualTarget.name || activeIndividualTarget.studentId}.`)
       } else {
         await saveStudentProgressEntries({
-          sourceCourseKey: selectedCourse.sourceCourseKey,
-          courseName: selectedCourse.name,
-          timeslot: selectedBatch.timeslot,
-          batchId,
+          sourceCourseKey: activeIndividualTarget.sourceCourseKey,
+          courseName: activeIndividualTarget.courseName,
+          timeslot: activeIndividualTarget.timeslot,
+          batchId: activeIndividualTarget.batchId,
           progressDate,
           entries: [entryData],
           allowUpdate: false,
         })
-        toast.success(`Saved progress entry for ${selectedStudent.name}.`)
+        toast.success(`Saved progress for ${activeIndividualTarget.name || activeIndividualTarget.studentId}.`)
       }
+      // Return to Active Students directory while preserving Course filter & search query!
+      setActiveIndividualTarget(null)
       resetActivityForm()
-      reload()
+      await refreshSavedEntries()
     } catch (saveError) {
       setFormError(saveError.message || 'Unable to save student progress.')
       toast.error(saveError.message || 'Unable to save student progress.')
@@ -317,9 +386,11 @@ export default function StudentProgress() {
 
   async function handleSaveBatch(event) {
     event.preventDefault()
-    const baseErr = validateCommonFields()
+    if (!selectedCourse) { setFormError('Select a course.'); return }
+    if (!selectedBatch) { setFormError('Select a batch / timeslot.'); return }
+    const baseErr = validateActivityFields()
     if (baseErr) { setFormError(baseErr); return }
-    const chosen = eligibleStudents.filter((student) => selectedBatchPairs.includes(student.pairKey))
+    const chosen = eligibleBatchStudents.filter((student) => selectedBatchPairs.includes(student.pairKey))
     if (chosen.length === 0) {
       setFormError('Select at least one active student in this batch.')
       return
@@ -387,7 +458,7 @@ export default function StudentProgress() {
       toast.success(`Batch saved: ${result.created} created, ${result.updated} updated, ${result.skipped.length} skipped.`)
       setSelectedBatchPairs([])
       setBatchStudentInputs({})
-      reload()
+      await refreshSavedEntries()
     } catch (saveError) {
       setFormError(saveError.message || 'Unable to save batch progress.')
       toast.error(saveError.message || 'Unable to save batch progress.')
@@ -420,11 +491,171 @@ export default function StudentProgress() {
     ? `${((Number(assessment.obtainedMarks) / Number(assessment.totalMarks)) * 100).toFixed(2)}%`
     : null
 
+  const renderActivitySections = (isBatch) => <>
+    <div className="activity-picker-block">
+      <span className="activity-picker-title">Select activity types for this entry (choose one or multiple)</span>
+      <div className="activity-cards-grid">
+        {ACTIVITY_TYPES.map((type) => {
+          const meta = ACTIVITY_TYPE_META[type]
+          const Icon = ACTIVITY_ICONS[type]
+          const checked = activityTypes.includes(type)
+          return <button
+            type="button"
+            key={type}
+            aria-pressed={checked}
+            className={`activity-choice-card ${checked ? 'activity-choice-active' : ''}`}
+            onClick={() => toggleActivityType(type)}
+          >
+            <span className="activity-choice-icon"><Icon size={18} /></span>
+            <span className="activity-choice-copy">
+              <b>{meta.label}</b>
+              <small>{meta.description}</small>
+            </span>
+          </button>
+        })}
+      </div>
+    </div>
+
+    {activityTypes.includes('learning_activity') && (
+      <fieldset className="progress-section-card">
+        <legend>Class Activity / Learning Topic</legend>
+        <div className="assessment-fields">
+          <label className="field-block">
+            <span>Topic covered</span>
+            <input className="assessment-input" value={learning.topic} maxLength={160} placeholder="e.g. Excel VLOOKUP" onChange={(e) => setLearning((c) => ({ ...c, topic: e.target.value }))} />
+          </label>
+          <label className="field-block">
+            <span>Student understanding</span>
+            <select value={learning.understanding} onChange={(e) => setLearning((c) => ({ ...c, understanding: e.target.value }))}>
+              {UNDERSTANDING_LEVELS.map((level) => <option key={level} value={level}>{level}</option>)}
+            </select>
+          </label>
+        </div>
+        <label className="field-block">
+          <span>What was taught (description)</span>
+          <textarea rows="2" maxLength={2000} value={learning.description} placeholder="Key formulas, concepts, or practical examples covered" onChange={(e) => setLearning((c) => ({ ...c, description: e.target.value }))} />
+        </label>
+        <div className="assessment-fields">
+          <label className="field-block">
+            <span>Learning objectives / skills (optional)</span>
+            <input className="assessment-input" value={learning.objectives} maxLength={1000} onChange={(e) => setLearning((c) => ({ ...c, objectives: e.target.value }))} />
+          </label>
+          <label className="field-block">
+            <span>Teacher remarks (optional)</span>
+            <input className="assessment-input" value={learning.remarks} maxLength={1000} onChange={(e) => setLearning((c) => ({ ...c, remarks: e.target.value }))} />
+          </label>
+        </div>
+      </fieldset>
+    )}
+
+    {activityTypes.includes('assessment') && (
+      <fieldset className="progress-section-card">
+        <legend>Assessment / Test</legend>
+        <div className="weekly-gen-fields">
+          <label className="field-block">
+            <span>Assessment title</span>
+            <input className="assessment-input" value={assessment.title} maxLength={120} placeholder="e.g. Excel VLOOKUP Practical" onChange={(e) => setAssessment((c) => ({ ...c, title: e.target.value }))} />
+          </label>
+          <label className="field-block">
+            <span>Assessment type</span>
+            <select value={assessment.assessmentType} onChange={(e) => setAssessment((c) => ({ ...c, assessmentType: e.target.value }))}>
+              {ASSESSMENT_TYPES.map((type) => <option key={type} value={type}>{type}</option>)}
+            </select>
+          </label>
+          <label className="field-block">
+            <span>Total marks</span>
+            <input className="assessment-input" type="number" min="0.01" step="any" value={assessment.totalMarks} onChange={(e) => setAssessment((c) => ({ ...c, totalMarks: e.target.value }))} />
+          </label>
+        </div>
+
+        {!isBatch && (
+          <div className="weekly-gen-fields">
+            <label className="field-block">
+              <span>Assessment attendance</span>
+              <select
+                value={attendanceStatus === 'absent' ? 'absent' : assessment.resultStatus}
+                disabled={attendanceStatus === 'absent'}
+                onChange={(e) => setAssessment((c) => ({
+                  ...c,
+                  resultStatus: e.target.value,
+                  obtainedMarks: e.target.value === 'absent' ? '' : c.obtainedMarks,
+                }))}
+              >
+                <option value="present">Present</option>
+                <option value="absent">Absent (no marks stored)</option>
+              </select>
+            </label>
+            <label className="field-block">
+              <span>Obtained marks {livePercentage ? `(${livePercentage})` : ''}</span>
+              <input
+                className="assessment-input"
+                type="number"
+                min="0"
+                step="any"
+                disabled={attendanceStatus === 'absent' || assessment.resultStatus === 'absent'}
+                value={assessment.obtainedMarks}
+                onChange={(e) => setAssessment((c) => ({ ...c, obtainedMarks: e.target.value }))}
+              />
+            </label>
+            <label className="field-block">
+              <span>Assessment remarks (optional)</span>
+              <input className="assessment-input" value={assessment.remarks} maxLength={1000} onChange={(e) => setAssessment((c) => ({ ...c, remarks: e.target.value }))} />
+            </label>
+          </div>
+        )}
+      </fieldset>
+    )}
+
+    {activityTypes.includes('homework') && (
+      <fieldset className="progress-section-card">
+        <legend>Homework / Practice</legend>
+        <div className="assessment-fields">
+          <label className="field-block">
+            <span>Completion status</span>
+            <select value={homework.completionStatus} onChange={(e) => setHomework((c) => ({ ...c, completionStatus: e.target.value }))}>
+              {HOMEWORK_STATUSES.map((status) => <option key={status} value={status}>{status}</option>)}
+            </select>
+          </label>
+          <label className="field-block">
+            <span>Task / homework description</span>
+            <input className="assessment-input" value={homework.description} maxLength={1000} placeholder="e.g. Complete VLOOKUP exercises" onChange={(e) => setHomework((c) => ({ ...c, description: e.target.value }))} />
+          </label>
+        </div>
+        <label className="field-block">
+          <span>Homework remarks (optional)</span>
+          <input className="assessment-input" value={homework.remarks} maxLength={1000} onChange={(e) => setHomework((c) => ({ ...c, remarks: e.target.value }))} />
+        </label>
+      </fieldset>
+    )}
+
+    {activityTypes.includes('participation') && (
+      <fieldset className="progress-section-card">
+        <legend>Participation / Behaviour</legend>
+        <div className="assessment-fields">
+          <label className="field-block">
+            <span>Participation level</span>
+            <select value={participation.level} onChange={(e) => setParticipation((c) => ({ ...c, level: e.target.value }))}>
+              {PARTICIPATION_LEVELS.map((level) => <option key={level} value={level}>{level}</option>)}
+            </select>
+          </label>
+          <label className="field-block">
+            <span>Engagement notes (optional)</span>
+            <input className="assessment-input" value={participation.engagementNotes} maxLength={1000} onChange={(e) => setParticipation((c) => ({ ...c, engagementNotes: e.target.value }))} />
+          </label>
+        </div>
+        <label className="field-block">
+          <span>Teacher remarks (optional)</span>
+          <input className="assessment-input" value={participation.remarks} maxLength={1000} onChange={(e) => setParticipation((c) => ({ ...c, remarks: e.target.value }))} />
+        </label>
+      </fieldset>
+    )}
+  </>
+
   return <>
     <PageHeader
       eyebrow="UNIFIED TEACHING WORKFLOW"
       title="Student Progress"
-      description="Record daily learning topics, assessments, homework, participation, and attendance in one unified entry."
+      description="Quickly find any active student to record learning topics, assessments, homework, participation, and attendance in one entry."
       actions={<>
         <Link className="button button-secondary" to="/assessments">
           <History size={14} /> Legacy assessments
@@ -443,7 +674,7 @@ export default function StudentProgress() {
         <button className="button button-primary" type="button" onClick={reload}>Try again</button>
       </section>
     ) : loading ? (
-      <Loading label="Loading active batches and saved progress…" />
+      <Loading label="Loading active students and saved progress…" />
     ) : (
       <div className="unified-progress-stack">
         <div className="weekly-tabs" role="tablist" aria-label="Progress entry mode">
@@ -454,306 +685,259 @@ export default function StudentProgress() {
             className={`weekly-tab ${mode === 'individual' ? 'weekly-tab-active' : ''}`}
             onClick={() => { setMode('individual'); setFormError('') }}
           >
-            <UserCheck size={15} /> Individual student entry
+            <UserCheck size={15} /> Individual Student Entry
           </button>
           <button
             type="button"
             role="tab"
             aria-selected={mode === 'batch'}
             className={`weekly-tab ${mode === 'batch' ? 'weekly-tab-active' : ''}`}
-            onClick={() => { setMode('batch'); setEditingEntryId(''); setFormError('') }}
+            onClick={() => { setMode('batch'); setFormError('') }}
           >
-            <Users size={15} /> Batch entry (common activity)
+            <Users size={15} /> Batch Entry (Common Activity)
           </button>
         </div>
 
-        <form
-          className="panel assessment-form"
-          onSubmit={mode === 'individual' ? handleSaveIndividual : handleSaveBatch}
-          noValidate
-        >
-          <div className="panel-heading">
-            <div>
-              <span className="eyebrow">{mode === 'individual' ? 'INDIVIDUAL ENTRY' : 'BATCH ENTRY'}</span>
-              <h2>{editingEntryId || existingIndividualEntry ? 'Update progress entry' : 'Record student progress'}</h2>
+        {mode === 'individual' ? (
+          activeIndividualTarget ? (
+            <form className="panel assessment-form" onSubmit={handleSaveIndividual} noValidate>
+              <div className="panel-heading">
+                <div>
+                  <span className="eyebrow">INDIVIDUAL STUDENT PROGRESS</span>
+                  <h2>{editingEntryId || existingIndividualEntry ? 'Update progress entry' : 'Add progress entry'}</h2>
+                </div>
+                <button className="button button-secondary" type="button" onClick={returnToDirectory} disabled={saving}>
+                  <ArrowLeft size={14} /> Back to Active Students
+                </button>
+              </div>
+
+              <div className="preselected-student-card" aria-label="Selected student details">
+                <div><small>Student ID</small><b>{activeIndividualTarget.studentId || '—'}</b></div>
+                <div><small>Student name</small><b>{activeIndividualTarget.name || '—'}</b></div>
+                <div><small>Course</small><b>{activeIndividualTarget.courseName || '—'}</b></div>
+                <div><small>Batch / timeslot</small><b>{activeIndividualTarget.timeslot || '—'}</b></div>
+              </div>
+
+              <div className="assessment-fields">
+                <label className="field-block">
+                  <span>Progress date</span>
+                  <input
+                    className="assessment-input"
+                    type="date"
+                    value={progressDate}
+                    onChange={(event) => { setProgressDate(event.target.value); setEditingEntryId('') }}
+                    required
+                  />
+                </label>
+                <label className="field-block">
+                  <span>Daily attendance (independent of marks)</span>
+                  <select
+                    value={attendanceStatus}
+                    onChange={(event) => {
+                      const next = event.target.value
+                      setAttendanceStatus(next)
+                      if (next === 'absent') {
+                        setAssessment((curr) => ({ ...curr, resultStatus: 'absent', obtainedMarks: '' }))
+                      }
+                    }}
+                  >
+                    {ATTENDANCE_STATUSES.map((status) => (
+                      <option key={status} value={status}>{status.charAt(0).toUpperCase() + status.slice(1)}</option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+
+              {existingIndividualEntry && !editingEntryId && (
+                <div className="student-warning" role="status">
+                  <AlertTriangle size={16} />
+                  <div>
+                    <b>An entry already exists for {activeIndividualTarget.name} on {progressDate}</b>
+                    <span>Saving will update the existing entry instead of creating a duplicate. </span>
+                    <button type="button" className="text-button" onClick={() => loadEntryIntoForm(existingIndividualEntry)}>
+                      Load existing details
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {renderActivitySections(false)}
+
+              <label className="field-block" style={{ marginTop: 14 }}>
+                <span>Overall daily teacher remarks (optional)</span>
+                <textarea rows="2" maxLength={1500} value={teacherRemarks} onChange={(e) => setTeacherRemarks(e.target.value)} placeholder="Any general observation for the student's day" />
+              </label>
+
+              {formError && <p className="form-error-message" role="alert">{formError}</p>}
+
+              <div className="assessment-submit-row">
+                <small>Saved to the selected enrollment. Returns to Active Students with your filters preserved.</small>
+                <div className="wa-step-actions">
+                  <button className="button button-secondary" type="button" onClick={returnToDirectory} disabled={saving}>
+                    Cancel
+                  </button>
+                  <button className="button button-primary" type="submit" disabled={saving}>
+                    <Save size={15} /> {saving ? 'Saving…' : (editingEntryId || existingIndividualEntry ? 'Update Progress' : 'Save Progress')}
+                  </button>
+                </div>
+              </div>
+            </form>
+          ) : (
+            <section className="panel student-directory" aria-label="Active students directory">
+              <div className="table-toolbar active-directory-header">
+                <div>
+                  <h2>Active Students</h2>
+                  <small>
+                    {uniqueActiveStudentCount} active student(s) · {activeDirectoryRows.length} active enrollment(s) across all courses &amp; batches
+                  </small>
+                </div>
+                <span className="status-pill status-active">{filteredDirectoryRows.length} SHOWN</span>
+              </div>
+
+              <div className="active-directory-filters" aria-label="Filter active students">
+                <label className="student-search">
+                  <Search size={16} aria-hidden="true" />
+                  <input
+                    type="search"
+                    value={directorySearch}
+                    onChange={(event) => setDirectorySearch(event.target.value)}
+                    placeholder="Search student name or ID..."
+                    aria-label="Search student name or ID"
+                  />
+                </label>
+                <label className="active-directory-course-filter">
+                  <span className="sr-only">Filter by course</span>
+                  <select
+                    value={directoryCourseFilter}
+                    onChange={(event) => setDirectoryCourseFilter(event.target.value)}
+                    aria-label="Filter active students by course"
+                  >
+                    <option value="">All Courses</option>
+                    {directoryCourseOptions.map((courseName) => (
+                      <option key={courseName} value={courseName}>{courseName.trim()}</option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+
+              {activeDirectoryRows.length === 0 ? (
+                <div className="empty-card weekly-inner-empty">
+                  <div className="empty-illustration"><Users size={26} /></div>
+                  <h2>No active students found</h2>
+                  <p>Only students with both an active student status and an active course enrollment appear here.</p>
+                </div>
+              ) : filteredDirectoryRows.length === 0 ? (
+                <div className="student-no-results">
+                  No active students match your search or selected course filter.
+                </div>
+              ) : (
+                <div className="table-scroll">
+                  <table className="active-students-table">
+                    <thead>
+                      <tr>
+                        <th>STUDENT ID</th>
+                        <th>STUDENT NAME</th>
+                        <th>COURSE</th>
+                        <th>BATCH / TIMESLOT</th>
+                        <th>ACTION</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {filteredDirectoryRows.map((row) => (
+                        <tr key={row.pairKey}>
+                          <td className="report-nowrap"><b>{row.studentId || '—'}</b></td>
+                          <td><b>{row.name || '—'}</b></td>
+                          <td>{row.courseName}</td>
+                          <td>{row.timeslot}</td>
+                          <td>
+                            <button
+                              className="button button-primary report-view-button"
+                              type="button"
+                              onClick={() => openAddProgressForRow(row)}
+                            >
+                              <Plus size={14} /> Add Progress
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </section>
+          )
+        ) : (
+          <form className="panel assessment-form" onSubmit={handleSaveBatch} noValidate>
+            <div className="panel-heading">
+              <div>
+                <span className="eyebrow">BATCH ENTRY</span>
+                <h2>Record common batch activity</h2>
+              </div>
+              <span className="status-pill status-blue">MULTI-STUDENT</span>
             </div>
-            <span className="status-pill status-blue">ONE UNIFIED RECORD</span>
-          </div>
 
-          <div className="weekly-gen-fields">
-            <label className="field-block">
-              <span>Course</span>
-              <select
-                value={sourceCourseKey}
-                onChange={(event) => {
-                  setSourceCourseKey(event.target.value)
-                  setBatchId('')
-                  setSelectedPairKey('')
-                  setSelectedBatchPairs([])
-                  setEditingEntryId('')
-                }}
-                required
-              >
-                <option value="">Select a course</option>
-                {courses.map((course) => (
-                  <option key={course.sourceCourseKey} value={course.sourceCourseKey}>
-                    {course.name.trim()}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="field-block">
-              <span>Batch / timeslot</span>
-              <select
-                value={batchId}
-                onChange={(event) => {
-                  setBatchId(event.target.value)
-                  setSelectedPairKey('')
-                  setSelectedBatchPairs([])
-                  setEditingEntryId('')
-                }}
-                disabled={!selectedCourse}
-                required
-              >
-                <option value="">Select a batch</option>
-                {availableBatches.map((batch) => (
-                  <option key={makeBatchId(batch)} value={makeBatchId(batch)}>
-                    {batch.timeslot} · {getEligibleStudents(batch).length} active
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="field-block">
-              <span>Progress date</span>
-              <input
-                className="assessment-input"
-                type="date"
-                value={progressDate}
-                onChange={(event) => { setProgressDate(event.target.value); setEditingEntryId('') }}
-                required
-              />
-            </label>
-          </div>
-
-          {mode === 'individual' && (
-            <div className="assessment-fields">
+            <div className="weekly-gen-fields">
               <label className="field-block">
-                <span>Active student</span>
+                <span>Course</span>
                 <select
-                  value={selectedPairKey}
-                  onChange={(event) => { setSelectedPairKey(event.target.value); setEditingEntryId('') }}
-                  disabled={!selectedBatch}
+                  value={sourceCourseKey}
+                  onChange={(event) => {
+                    setSourceCourseKey(event.target.value)
+                    setBatchId('')
+                    setSelectedBatchPairs([])
+                  }}
                   required
                 >
-                  <option value="">Select a student</option>
-                  {eligibleStudents.map((student) => (
-                    <option key={student.pairKey} value={student.pairKey}>
-                      {student.name || '—'} · {student.studentId || '—'}
+                  <option value="">Select a course</option>
+                  {courses.map((course) => (
+                    <option key={course.sourceCourseKey} value={course.sourceCourseKey}>
+                      {course.name.trim()}
                     </option>
                   ))}
                 </select>
               </label>
               <label className="field-block">
-                <span>Daily attendance (independent of marks)</span>
+                <span>Batch / timeslot</span>
                 <select
-                  value={attendanceStatus}
+                  value={batchId}
                   onChange={(event) => {
-                    const next = event.target.value
-                    setAttendanceStatus(next)
-                    if (next === 'absent') {
-                      setAssessment((curr) => ({ ...curr, resultStatus: 'absent', obtainedMarks: '' }))
-                    }
+                    setBatchId(event.target.value)
+                    setSelectedBatchPairs([])
                   }}
+                  disabled={!selectedCourse}
+                  required
                 >
-                  {ATTENDANCE_STATUSES.map((status) => (
-                    <option key={status} value={status}>{status.charAt(0).toUpperCase() + status.slice(1)}</option>
+                  <option value="">Select a batch</option>
+                  {availableBatches.map((batch) => (
+                    <option key={makeBatchId(batch)} value={makeBatchId(batch)}>
+                      {batch.timeslot} · {getEligibleStudents(batch).length} active
+                    </option>
                   ))}
                 </select>
               </label>
-            </div>
-          )}
-
-          {mode === 'individual' && existingIndividualEntry && !editingEntryId && (
-            <div className="student-warning" role="status">
-              <AlertTriangle size={16} />
-              <div>
-                <b>An entry already exists for {selectedStudent?.name} on {progressDate}</b>
-                <span>Saving here will update the existing entry instead of creating a duplicate. </span>
-                <button type="button" className="text-button" onClick={() => loadEntryIntoForm(existingIndividualEntry)}>
-                  Load existing details
-                </button>
-              </div>
-            </div>
-          )}
-
-          <div className="activity-picker-block">
-            <span className="activity-picker-title">Select activity types for this entry (choose one or multiple)</span>
-            <div className="activity-cards-grid">
-              {ACTIVITY_TYPES.map((type) => {
-                const meta = ACTIVITY_TYPE_META[type]
-                const Icon = ACTIVITY_ICONS[type]
-                const checked = activityTypes.includes(type)
-                return <button
-                  type="button"
-                  key={type}
-                  aria-pressed={checked}
-                  className={`activity-choice-card ${checked ? 'activity-choice-active' : ''}`}
-                  onClick={() => toggleActivityType(type)}
-                >
-                  <span className="activity-choice-icon"><Icon size={18} /></span>
-                  <span className="activity-choice-copy">
-                    <b>{meta.label}</b>
-                    <small>{meta.description}</small>
-                  </span>
-                </button>
-              })}
-            </div>
-          </div>
-
-          {activityTypes.includes('learning_activity') && (
-            <fieldset className="progress-section-card">
-              <legend>Class Activity / Learning Topic</legend>
-              <div className="assessment-fields">
-                <label className="field-block">
-                  <span>Topic covered</span>
-                  <input className="assessment-input" value={learning.topic} maxLength={160} placeholder="e.g. Excel VLOOKUP" onChange={(e) => setLearning((c) => ({ ...c, topic: e.target.value }))} />
-                </label>
-                <label className="field-block">
-                  <span>Student understanding</span>
-                  <select value={learning.understanding} onChange={(e) => setLearning((c) => ({ ...c, understanding: e.target.value }))}>
-                    {UNDERSTANDING_LEVELS.map((level) => <option key={level} value={level}>{level}</option>)}
-                  </select>
-                </label>
-              </div>
               <label className="field-block">
-                <span>What was taught (description)</span>
-                <textarea rows="2" maxLength={2000} value={learning.description} placeholder="Key formulas, concepts, or practical examples covered" onChange={(e) => setLearning((c) => ({ ...c, description: e.target.value }))} />
+                <span>Progress date</span>
+                <input
+                  className="assessment-input"
+                  type="date"
+                  value={progressDate}
+                  onChange={(event) => setProgressDate(event.target.value)}
+                  required
+                />
               </label>
-              <div className="assessment-fields">
-                <label className="field-block">
-                  <span>Learning objectives / skills (optional)</span>
-                  <input className="assessment-input" value={learning.objectives} maxLength={1000} onChange={(e) => setLearning((c) => ({ ...c, objectives: e.target.value }))} />
-                </label>
-                <label className="field-block">
-                  <span>Teacher remarks (optional)</span>
-                  <input className="assessment-input" value={learning.remarks} maxLength={1000} onChange={(e) => setLearning((c) => ({ ...c, remarks: e.target.value }))} />
-                </label>
-              </div>
-            </fieldset>
-          )}
+            </div>
 
-          {activityTypes.includes('assessment') && (
-            <fieldset className="progress-section-card">
-              <legend>Assessment / Test</legend>
-              <div className="weekly-gen-fields">
-                <label className="field-block">
-                  <span>Assessment title</span>
-                  <input className="assessment-input" value={assessment.title} maxLength={120} placeholder="e.g. Excel VLOOKUP Practical" onChange={(e) => setAssessment((c) => ({ ...c, title: e.target.value }))} />
-                </label>
-                <label className="field-block">
-                  <span>Assessment type</span>
-                  <select value={assessment.assessmentType} onChange={(e) => setAssessment((c) => ({ ...c, assessmentType: e.target.value }))}>
-                    {ASSESSMENT_TYPES.map((type) => <option key={type} value={type}>{type}</option>)}
-                  </select>
-                </label>
-                <label className="field-block">
-                  <span>Total marks</span>
-                  <input className="assessment-input" type="number" min="0.01" step="any" value={assessment.totalMarks} onChange={(e) => setAssessment((c) => ({ ...c, totalMarks: e.target.value }))} />
-                </label>
-              </div>
+            {renderActivitySections(true)}
 
-              {mode === 'individual' && (
-                <div className="weekly-gen-fields">
-                  <label className="field-block">
-                    <span>Assessment attendance</span>
-                    <select
-                      value={attendanceStatus === 'absent' ? 'absent' : assessment.resultStatus}
-                      disabled={attendanceStatus === 'absent'}
-                      onChange={(e) => setAssessment((c) => ({
-                        ...c,
-                        resultStatus: e.target.value,
-                        obtainedMarks: e.target.value === 'absent' ? '' : c.obtainedMarks,
-                      }))}
-                    >
-                      <option value="present">Present</option>
-                      <option value="absent">Absent (no marks stored)</option>
-                    </select>
-                  </label>
-                  <label className="field-block">
-                    <span>Obtained marks {livePercentage ? `(${livePercentage})` : ''}</span>
-                    <input
-                      className="assessment-input"
-                      type="number"
-                      min="0"
-                      step="any"
-                      disabled={attendanceStatus === 'absent' || assessment.resultStatus === 'absent'}
-                      value={assessment.obtainedMarks}
-                      onChange={(e) => setAssessment((c) => ({ ...c, obtainedMarks: e.target.value }))}
-                    />
-                  </label>
-                  <label className="field-block">
-                    <span>Assessment remarks (optional)</span>
-                    <input className="assessment-input" value={assessment.remarks} maxLength={1000} onChange={(e) => setAssessment((c) => ({ ...c, remarks: e.target.value }))} />
-                  </label>
-                </div>
-              )}
-            </fieldset>
-          )}
-
-          {activityTypes.includes('homework') && (
-            <fieldset className="progress-section-card">
-              <legend>Homework / Practice</legend>
-              <div className="assessment-fields">
-                <label className="field-block">
-                  <span>Completion status</span>
-                  <select value={homework.completionStatus} onChange={(e) => setHomework((c) => ({ ...c, completionStatus: e.target.value }))}>
-                    {HOMEWORK_STATUSES.map((status) => <option key={status} value={status}>{status}</option>)}
-                  </select>
-                </label>
-                <label className="field-block">
-                  <span>Task / homework description</span>
-                  <input className="assessment-input" value={homework.description} maxLength={1000} placeholder="e.g. Complete VLOOKUP exercises" onChange={(e) => setHomework((c) => ({ ...c, description: e.target.value }))} />
-                </label>
-              </div>
-              <label className="field-block">
-                <span>Homework remarks (optional)</span>
-                <input className="assessment-input" value={homework.remarks} maxLength={1000} onChange={(e) => setHomework((c) => ({ ...c, remarks: e.target.value }))} />
-              </label>
-            </fieldset>
-          )}
-
-          {activityTypes.includes('participation') && (
-            <fieldset className="progress-section-card">
-              <legend>Participation / Behaviour</legend>
-              <div className="assessment-fields">
-                <label className="field-block">
-                  <span>Participation level</span>
-                  <select value={participation.level} onChange={(e) => setParticipation((c) => ({ ...c, level: e.target.value }))}>
-                    {PARTICIPATION_LEVELS.map((level) => <option key={level} value={level}>{level}</option>)}
-                  </select>
-                </label>
-                <label className="field-block">
-                  <span>Engagement notes (optional)</span>
-                  <input className="assessment-input" value={participation.engagementNotes} maxLength={1000} onChange={(e) => setParticipation((c) => ({ ...c, engagementNotes: e.target.value }))} />
-                </label>
-              </div>
-              <label className="field-block">
-                <span>Teacher remarks (optional)</span>
-                <input className="assessment-input" value={participation.remarks} maxLength={1000} onChange={(e) => setParticipation((c) => ({ ...c, remarks: e.target.value }))} />
-              </label>
-            </fieldset>
-          )}
-
-          {mode === 'batch' && (
             <section className="progress-batch-box">
               <div className="assessment-results-heading">
                 <div>
                   <b>Select active students for batch entry</b>
                   <small>Common topic/homework applies to selected students; marks &amp; remarks stay individual per student.</small>
                 </div>
-                {eligibleStudents.length > 0 && (
+                {eligibleBatchStudents.length > 0 && (
                   <div className="wa-step-actions">
-                    <button type="button" className="button button-secondary report-view-button" onClick={() => setSelectedBatchPairs(eligibleStudents.map((s) => s.pairKey))}>
+                    <button type="button" className="button button-secondary report-view-button" onClick={() => setSelectedBatchPairs(eligibleBatchStudents.map((s) => s.pairKey))}>
                       Select all
                     </button>
                     <button type="button" className="button button-secondary report-view-button" onClick={() => setSelectedBatchPairs([])}>
@@ -765,7 +949,7 @@ export default function StudentProgress() {
 
               {!selectedBatch ? (
                 <div className="assessment-inline-empty">Select a course and batch to load active eligible students.</div>
-              ) : eligibleStudents.length === 0 ? (
+              ) : eligibleBatchStudents.length === 0 ? (
                 <div className="assessment-inline-empty">No active students with active enrollments were found in this batch.</div>
               ) : (
                 <div className="table-scroll assessment-results-scroll">
@@ -779,7 +963,7 @@ export default function StudentProgress() {
                       </tr>
                     </thead>
                     <tbody>
-                      {eligibleStudents.map((student) => {
+                      {eligibleBatchStudents.map((student) => {
                         const checked = selectedBatchPairs.includes(student.pairKey)
                         const input = batchStudentInputs[student.pairKey] || {
                           attendanceStatus: 'present',
@@ -847,29 +1031,22 @@ export default function StudentProgress() {
                 <span>Update existing entries for the same student and date (leave unchecked to skip duplicates)</span>
               </label>
             </section>
-          )}
 
-          <label className="field-block" style={{ marginTop: 14 }}>
-            <span>Overall daily teacher remarks (optional)</span>
-            <textarea rows="2" maxLength={1500} value={teacherRemarks} onChange={(e) => setTeacherRemarks(e.target.value)} placeholder="Any general observation for the student's day" />
-          </label>
+            <label className="field-block" style={{ marginTop: 14 }}>
+              <span>Overall daily teacher remarks (optional)</span>
+              <textarea rows="2" maxLength={1500} value={teacherRemarks} onChange={(e) => setTeacherRemarks(e.target.value)} placeholder="Any general observation for the batch" />
+            </label>
 
-          {formError && <p className="form-error-message" role="alert">{formError}</p>}
+            {formError && <p className="form-error-message" role="alert">{formError}</p>}
 
-          <div className="assessment-submit-row">
-            <small>All selected activities are saved together as one unified record per student, enrollment, and date.</small>
-            <div className="wa-step-actions">
-              {(editingEntryId || formError) && (
-                <button className="button button-secondary" type="button" onClick={resetActivityForm} disabled={saving}>
-                  Reset form
-                </button>
-              )}
+            <div className="assessment-submit-row">
+              <small>All selected activities are saved together as one unified record per student, enrollment, and date.</small>
               <button className="button button-primary" type="submit" disabled={saving}>
-                <Save size={15} /> {saving ? 'Saving…' : (mode === 'individual' && (editingEntryId || existingIndividualEntry) ? 'Update Progress' : 'Save Progress')}
+                <Save size={15} /> {saving ? 'Saving…' : 'Save Batch Progress'}
               </button>
             </div>
-          </div>
-        </form>
+          </form>
+        )}
 
         <section className="panel student-directory">
           <div className="table-toolbar weekly-history-toolbar">
@@ -893,7 +1070,7 @@ export default function StudentProgress() {
             <div className="history-empty">
               <ClipboardCheck size={24} />
               <b>No unified progress entries yet</b>
-              <span>Use the form above to record daily learning, assessments, homework, participation, and attendance.</span>
+              <span>Click Add Progress beside any active student above to record daily learning, assessments, homework, participation, and attendance.</span>
             </div>
           ) : (
             <div className="table-scroll">
