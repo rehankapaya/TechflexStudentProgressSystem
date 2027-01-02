@@ -27,7 +27,7 @@ function timestampToIso(value) {
   return value && typeof value.toDate === 'function' ? value.toDate().toISOString() : null
 }
 
-function projectAssessment(snapshot) {
+export function projectAssessment(snapshot) {
   const value = snapshot.data()
   return {
     id: snapshot.id,
@@ -46,7 +46,7 @@ function projectAssessment(snapshot) {
   }
 }
 
-function projectAssessmentResult(snapshot) {
+export function projectAssessmentResult(snapshot) {
   const value = snapshot.data()
   return {
     id: snapshot.id,

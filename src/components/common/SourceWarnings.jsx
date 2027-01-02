@@ -5,6 +5,14 @@ function dataWarningLabel(entity) {
     'enrollment missing timeslot': 'enrollment(s) missing a timeslot',
     'unmatched enrollment course': 'enrollment(s) without a matching course record',
     'duplicate course name': 'course records with duplicate names',
+    'student without enrollment': 'student record(s) without an enrollment omitted from progress listing',
+    'assessment result missing source reference': 'assessment result(s) missing source student or enrollment keys',
+    'assessment result unmatched source record': 'assessment result(s) referencing a missing source student or enrollment',
+    'result referencing missing assessment': 'assessment result(s) referencing a missing assessment record',
+    'invalid assessment total marks': 'assessment(s) with invalid total marks excluded from averages',
+    'absent result with marks': 'absent result(s) containing unexpected marks (marks hidden and excluded)',
+    'invalid obtained marks': 'result(s) with invalid obtained marks excluded from averages',
+    'invalid result status': 'result(s) with unrecognized attendance status excluded from averages',
   }
   return labels[entity] || `${entity} record(s)`
 }

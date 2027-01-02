@@ -21,7 +21,18 @@ export async function fetchPulseFunction(
     headers['content-type'] = 'application/json'
     options.body = JSON.stringify(requestOptions.body)
   }
-  const response = await request(`/.netlify/functions/${functionName}`, options)
+  let url = `/.netlify/functions/${functionName}`
+  if (requestOptions.query && typeof requestOptions.query === 'object') {
+    const params = new URLSearchParams()
+    for (const [key, value] of Object.entries(requestOptions.query)) {
+      if (value !== undefined && value !== null && String(value).trim() !== '') {
+        params.set(key, String(value).trim())
+      }
+    }
+    const queryString = params.toString()
+    if (queryString) url = `${url}?${queryString}`
+  }
+  const response = await request(url, options)
 
   let result
   try {

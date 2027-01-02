@@ -42,6 +42,21 @@ to = "/index.html"
 status = 200
 
 [[redirects]]
+from = "/weekly-reports"
+to = "/index.html"
+status = 200
+
+[[redirects]]
+from = "/whatsapp-delivery"
+to = "/index.html"
+status = 200
+
+[[redirects]]
+from = "/parent-report"
+to = "/index.html"
+status = 200
+
+[[redirects]]
 from = "/report-history"
 to = "/index.html"
 status = 200

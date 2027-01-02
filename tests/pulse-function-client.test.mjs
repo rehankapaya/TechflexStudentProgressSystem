@@ -43,6 +43,27 @@ test('supports authenticated JSON writes for Netlify functions', async () => {
   assert.deepEqual(JSON.parse(request.options.body), { title: 'Quiz' })
 })
 
+test('encodes optional query parameters cleanly for GET requests', async () => {
+  let requestedUrl
+  await fetchPulseFunction(
+    'reports',
+    { getIdToken: async () => 'fresh-token' },
+    'progress report data',
+    async (url) => {
+      requestedUrl = url
+      return { ok: true, json: async () => ({ rows: [] }) }
+    },
+    { query: { sourceStudentKey: 'stu/1', sourceEnrollmentKey: 'enr 2', from: '2027-01-01', to: '' } },
+  )
+
+  const parsed = new URL(requestedUrl, 'https://example.test')
+  assert.equal(parsed.pathname, '/.netlify/functions/reports')
+  assert.equal(parsed.searchParams.get('sourceStudentKey'), 'stu/1')
+  assert.equal(parsed.searchParams.get('sourceEnrollmentKey'), 'enr 2')
+  assert.equal(parsed.searchParams.get('from'), '2027-01-01')
+  assert.equal(parsed.searchParams.has('to'), false)
+})
+
 test('surfaces safe API and malformed-response errors', async () => {
   await assert.rejects(
     fetchPulseFunction('courses-batches', null, 'course and batch data', async () => assert.fail('No request without a user')),

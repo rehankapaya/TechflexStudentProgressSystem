@@ -8,6 +8,9 @@ import Courses from '../pages/Courses'
 import Batches from '../pages/Batches'
 import Assessments from '../pages/Assessments'
 import Reports from '../pages/Reports'
+import WeeklyParentReports from '../pages/WeeklyParentReports'
+import WhatsAppDelivery from '../pages/WhatsAppDelivery'
+import PublicParentReport from '../pages/PublicParentReport'
 import ReportHistory from '../pages/ReportHistory'
 import Settings from '../pages/Settings'
 import MainLayout from '../layouts/MainLayout'
@@ -41,6 +44,7 @@ function NotFound() {
 export default function AppRoutes() {
   return <Routes>
     <Route path="/login" element={<LoginRoute />} />
+    <Route path="/parent-report" element={<PublicParentReport />} />
     <Route element={<RequireAuth />}>
       <Route element={<MainLayout />}>
         <Route index element={<Navigate to="/dashboard" replace />} />
@@ -50,6 +54,8 @@ export default function AppRoutes() {
         <Route path="batches" element={<Batches />} />
         <Route path="assessments" element={<Assessments />} />
         <Route path="reports" element={<Reports />} />
+        <Route path="weekly-reports" element={<WeeklyParentReports />} />
+        <Route path="whatsapp-delivery" element={<WhatsAppDelivery />} />
         <Route element={<RequireRole roles={['admin']} />}>
           <Route path="report-history" element={<ReportHistory />} />
           <Route path="settings" element={<Settings />} />
