@@ -42,6 +42,22 @@ test('projects only approved student and enrollment fields while preserving sour
   }])
 })
 
+test('maps the live portal contact field and recognizes coursecomplete status', () => {
+  const result = projectStudents({
+    sourceStudent: {
+      student_id: 'ST-02',
+      contact: '+15551234567',
+      status: 'inactive',
+      enrolled_courses: {
+        sourceEnrollment: { course_status: 'coursecomplete' },
+      },
+    },
+  })
+
+  assert.equal(result.students[0].contact, '+15551234567')
+  assert.deepEqual(result.statusWarnings, [])
+})
+
 test('retains multiple and historical enrollments, and only marks active pairs eligible', () => {
   const { students } = projectStudents({
     s1: {

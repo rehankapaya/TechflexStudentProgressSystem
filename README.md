@@ -29,13 +29,21 @@ Admin and instructor roles are stored in the Firestore profile for Phase 1. Fire
 
 ## Phase 1 boundaries
 
-Dashboard metrics and activity are explicitly marked as preview/demo or shown as unavailable. Courses and batch groupings are not fabricated; they remain planned for future phases. Assessment submission, report generation, delivery automation, and user self-registration are not implemented.
+Dashboard metrics and activity are explicitly marked as preview/demo or shown as unavailable. Assessment submission, report generation, delivery automation, and user self-registration are not implemented.
 
 ## Phase 2.1: read-only student directory
 
 The Students page calls `/.netlify/functions/students`. The Netlify Function verifies the Pulse Firebase ID token, reads the caller's `users/{uid}` profile in the Pulse Firestore project, and accepts only active `admin` or `instructor` profiles before reading the original portal's Realtime Database `students` node. It uses RTDB reads only and returns an allowlisted projection; student and enrollment source keys are preserved. No student/course records are copied into Pulse Firestore.
 
-The directory shows historical enrollment statuses as read-only source data. Only an exact, case-insensitive `active` student status together with an exact `active` enrollment `course_status` is labeled eligible for future progress tracking. Unexpected or missing statuses are returned as warnings; they are not silently filtered. The source mapping uses `status`, `student_id`, `name`, `parent_whatsapp`, `enrolled_courses`, `course_name`, `course_status`, `timeslot`, `class_type`, `enrolled_at` (or `enrolledAt`), and `duration`.
+The directory shows historical enrollment statuses as read-only source data. Only an exact, case-insensitive `active` student status together with an exact `active` enrollment `course_status` is labeled eligible for future progress tracking. Unexpected or missing statuses are returned as warnings; they are not silently filtered. The source mapping uses `status`, `student_id`, `name`, `parent_whatsapp` (or the live portal's `contact` field), `enrolled_courses`, `course_name`, `course_status`, `timeslot`, `class_type`, `enrolled_at` (or `enrolledAt`), and `duration`.
+
+## Phase 2.2: read-only courses and batches
+
+The Courses and Batches pages call `/.netlify/functions/courses-batches`, which uses the same verified Pulse ID token, active Firestore profile authorization, and single Pulse service-account credential as the Students function. The endpoint reads only the original RTDB `courses` and `students` nodes and only uses RTDB `.once('value')` reads. It does not write to RTDB or create course/student records in Firestore.
+
+The live schema audit confirmed that course masters are keyed records with `name`, numeric `duration`, and `base_fee`; only `name` and `duration` are returned (financial fields are excluded). Enrollment counts are joined by exact course `name` ↔ `enrolled_courses/*/course_name` value. Student and enrollment source keys are preserved. Batches group by the exact enrollment `course_name` and `timeslot`; their lists retain `sourceStudentKey` and each `sourceEnrollmentKey`. Student `contact` is used as the current contact source in the Students directory.
+
+Active/inactive batch counts use the source student `status` values (`active` and `inactive`); enrollment status is shown separately and is not rewritten. Course eligibility counts require both student status and enrollment `course_status` to be `active`. Current enrollment statuses include `active`, `coursecomplete`, and `dropout`; raw values remain visible. Missing timeslots cannot form a batch and are reported as data notices. The UI provides search/filter, refresh, loading, empty, and retryable error states. No new environment variables or deployment configuration are required.
 
 ### Netlify configuration
 

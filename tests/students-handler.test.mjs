@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createStudentsHandler, HttpError } from '../netlify/functions-shared/students-handler.mjs'
+import { createCoursesBatchesHandler, createStudentsHandler, HttpError } from '../netlify/functions-shared/students-handler.mjs'
 
 const validRequest = {
   httpMethod: 'GET',
@@ -101,4 +101,25 @@ test('returns a safe service error for token-verification infrastructure failure
   assert.deepEqual(JSON.parse(response.body), {
     error: 'Pulse authentication is temporarily unavailable. Contact an administrator.',
   })
+})
+
+test('course and batch data uses the same authorization gate and safe error responses', async () => {
+  const calls = []
+  const handler = createCoursesBatchesHandler({
+    authorize: async (token) => calls.push(`authorized:${token}`),
+    readCoursesBatches: async () => {
+      calls.push('read')
+      return { courses: [], batches: [], statusWarnings: [], dataWarnings: [] }
+    },
+  })
+  const response = await handler(validRequest)
+
+  assert.equal(response.statusCode, 200)
+  assert.deepEqual(calls, ['authorized:test-token', 'read'])
+
+  const deniedHandler = createCoursesBatchesHandler({
+    authorize: async () => { throw new HttpError(403, 'An active authorized Pulse profile is required.') },
+    readCoursesBatches: async () => assert.fail('Must not read portal data for unauthorized users'),
+  })
+  assert.equal((await deniedHandler(validRequest)).statusCode, 403)
 })

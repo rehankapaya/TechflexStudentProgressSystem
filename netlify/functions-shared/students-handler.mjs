@@ -24,7 +24,13 @@ function getAuthorizationHeader(headers = {}) {
   return typeof header === 'string' ? header : ''
 }
 
-export function createStudentsHandler({ authorize, readStudents, logger = console }) {
+export function createReadOnlyPortalHandler({
+  authorize,
+  readData,
+  errorLogMessage,
+  serviceErrorMessage,
+  logger = console,
+}) {
   return async function handler(event) {
     if (event.httpMethod !== 'GET') {
       return {
@@ -45,18 +51,38 @@ export function createStudentsHandler({ authorize, readStudents, logger = consol
 
     try {
       await authorize(tokenMatch[1])
-      return response(200, await readStudents())
+      return response(200, await readData())
     } catch (error) {
       if (error instanceof HttpError) {
         return response(error.statusCode, { error: error.message })
       }
 
       const code = typeof error?.code === 'string' ? error.code : 'unknown'
-      logger.error('Student directory request failed.', { code })
+      logger.error(errorLogMessage, { code })
       if (code.startsWith('PULSE_')) {
         return response(503, { error: 'Pulse authentication service is not configured correctly. Contact an administrator.' })
       }
-      return response(500, { error: 'Unable to load student data. Please retry.' })
+      return response(500, { error: serviceErrorMessage })
     }
   }
+}
+
+export function createStudentsHandler({ authorize, readStudents, logger = console }) {
+  return createReadOnlyPortalHandler({
+    authorize,
+    readData: readStudents,
+    errorLogMessage: 'Student directory request failed.',
+    serviceErrorMessage: 'Unable to load student data. Please retry.',
+    logger,
+  })
+}
+
+export function createCoursesBatchesHandler({ authorize, readCoursesBatches, logger = console }) {
+  return createReadOnlyPortalHandler({
+    authorize,
+    readData: readCoursesBatches,
+    errorLogMessage: 'Course and batch request failed.',
+    serviceErrorMessage: 'Unable to load course and batch data. Please retry.',
+    logger,
+  })
 }

@@ -3,6 +3,7 @@ const KNOWN_STATUSES = new Set([
   'inactive',
   'completed',
   'complete',
+  'coursecomplete',
   'dropout',
   'dropped',
   'withdrawn',
@@ -96,7 +97,7 @@ export function projectStudents(studentsNode) {
       sourceStudentKey,
       studentId: scalar(student.student_id),
       name: scalar(student.name),
-      contact: scalar(student.parent_whatsapp),
+      contact: scalar(student.parent_whatsapp ?? student.contact),
       status,
       enrollments,
     })
