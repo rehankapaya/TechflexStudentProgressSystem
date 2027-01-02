@@ -1203,6 +1203,14 @@ tbody tr:last-child td {
   min-width: 0;
 }
 
+.student-filters > label.student-search {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 9px;
+  align-self: end;
+}
+
 .student-filters > label > span {
   font-size: 11.5px;
   font-weight: 600;
@@ -1242,10 +1250,17 @@ tbody tr:last-child td {
 
 .student-search {
   display: flex;
+  flex-direction: row;
   align-items: center;
   gap: 9px;
   color: var(--muted);
   align-self: end;
+}
+
+.student-search svg,
+.table-search svg,
+.search-box svg {
+  flex: none;
 }
 
 .student-search:focus-within {
@@ -1258,9 +1273,17 @@ tbody tr:last-child td {
   outline: 0;
   min-width: 0;
   flex: 1;
+  height: 100%;
   background: transparent;
   font-size: 13px;
   color: var(--ink);
+}
+
+.student-search input:focus-visible,
+.table-search input:focus-visible,
+.search-box input:focus-visible,
+.input-wrap input:focus-visible {
+  outline: none;
 }
 
 .student-search input::placeholder {
@@ -3172,6 +3195,52 @@ tbody tr:last-child td {
   .public-report-topbar { padding: 14px 16px; }
   .public-report-container { margin: 16px auto; padding: 0 12px; }
   .login-card { padding: 26px 22px 22px; }
+}
+
+.user-created-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 16px;
+}
+
+.user-created-banner b {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.user-created-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.user-password-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 12px;
+  margin-bottom: 12px;
+  flex-wrap: wrap;
+}
+
+.user-password-field {
+  flex: 1;
+  min-width: 240px;
+  margin-bottom: 0;
+}
+
+.user-password-wrap {
+  height: 40px;
+  margin-bottom: 0;
+}
+
+.user-generate-btn {
+  height: 40px;
+  flex: none;
 }
 
 @media (max-width: 480px) {

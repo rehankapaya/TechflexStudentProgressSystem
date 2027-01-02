@@ -13,6 +13,7 @@ const ROUTE_TITLES = {
   '/weekly-reports': 'Weekly parent reports',
   '/whatsapp-delivery': 'WhatsApp delivery',
   '/report-history': 'Report history',
+  '/users': 'User management',
   '/settings': 'Settings',
 }
 

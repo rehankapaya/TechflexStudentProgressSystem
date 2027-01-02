@@ -12,6 +12,7 @@ import WeeklyParentReports from '../pages/WeeklyParentReports'
 import WhatsAppDelivery from '../pages/WhatsAppDelivery'
 import PublicParentReport from '../pages/PublicParentReport'
 import ReportHistory from '../pages/ReportHistory'
+import Users from '../pages/Users'
 import Settings from '../pages/Settings'
 import MainLayout from '../layouts/MainLayout'
 import { ArrowLeft, ShieldAlert } from 'lucide-react'
@@ -58,6 +59,7 @@ export default function AppRoutes() {
         <Route path="whatsapp-delivery" element={<WhatsAppDelivery />} />
         <Route element={<RequireRole roles={['admin']} />}>
           <Route path="report-history" element={<ReportHistory />} />
+          <Route path="users" element={<Users />} />
           <Route path="settings" element={<Settings />} />
         </Route>
       </Route>

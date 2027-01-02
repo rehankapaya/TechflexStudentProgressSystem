@@ -101,3 +101,7 @@ export function getReadOnlyPortalDatabase() {
 export function getPulseFirestore() {
   return getFirestore(getPulseApp())
 }
+
+export function getPulseAuth() {
+  return getAuth(getPulseApp())
+}

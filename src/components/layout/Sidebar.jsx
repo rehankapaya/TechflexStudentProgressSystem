@@ -11,6 +11,7 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Settings,
+  UserPlus,
   Users,
   X,
 } from 'lucide-react'
@@ -46,6 +47,7 @@ const navSections = [
     adminOnly: true,
     items: [
       { to: '/report-history', label: 'Report history', icon: FileClock, adminOnly: true },
+      { to: '/users', label: 'Users', icon: UserPlus, adminOnly: true },
       { to: '/settings', label: 'Settings', icon: Settings, adminOnly: true },
     ],
   },
