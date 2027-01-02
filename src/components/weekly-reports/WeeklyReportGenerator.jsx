@@ -1,10 +1,12 @@
 import { useMemo, useState } from 'react'
-import { Eye, FilePlus2, LoaderCircle } from 'lucide-react'
+import { ChevronLeft, ChevronRight, Eye, FilePlus2, LoaderCircle } from 'lucide-react'
 import toast from 'react-hot-toast'
 import {
   generateWeeklyReports,
   previewWeeklyReports,
+  updateWeeklyReport,
 } from '../../services/weeklyReportService'
+import { getMondaySundayWeek, shiftReportingWeek } from '../../utils/reportingWeek'
 import ParentReportPreview from './ParentReportPreview'
 import ReportStatusBadge from './ReportStatusBadge'
 
@@ -32,8 +34,29 @@ export default function WeeklyReportGenerator({
   defaultPeriod,
   onGenerated,
 }) {
-  const [weekStartDate, setWeekStartDate] = useState(defaultPeriod?.weekStartDate || '')
-  const [weekEndDate, setWeekEndDate] = useState(defaultPeriod?.weekEndDate || '')
+  const initialWeek = useMemo(() => {
+    const anchor = defaultPeriod?.weekStartDate || new Date()
+    return getMondaySundayWeek(anchor)
+  }, [defaultPeriod?.weekStartDate])
+  const [weekStartDate, setWeekStartDate] = useState(initialWeek.weekStartDate)
+  const [weekEndDate, setWeekEndDate] = useState(initialWeek.weekEndDate)
+
+  function applyWeek(week) {
+    setWeekStartDate(week.weekStartDate)
+    setWeekEndDate(week.weekEndDate)
+    setHasPreviewed(false)
+    setSummaryBanner(null)
+    setError('')
+  }
+
+  function handleDateChange(value) {
+    if (!value) return
+    try {
+      applyWeek(getMondaySundayWeek(value))
+    } catch {
+      setError('Select a valid date.')
+    }
+  }
 
   const [previews, setPreviews] = useState([])
   const [feedbackByKey, setFeedbackByKey] = useState({})
@@ -71,7 +94,7 @@ export default function WeeklyReportGenerator({
     return ''
   }
 
-  function buildBatchPayload(target, status = 'draft') {
+  function buildBatchPayload(target, status = 'generated', overwriteDrafts = true) {
     return {
       weekStartDate,
       weekEndDate,
@@ -80,7 +103,7 @@ export default function WeeklyReportGenerator({
       timeslot: target.timeslot,
       batchId: target.batchId,
       status,
-      overwriteDrafts: false,
+      overwriteDrafts,
     }
   }
 
@@ -133,7 +156,7 @@ export default function WeeklyReportGenerator({
     setError('')
     setSummaryBanner(null)
 
-    let created = 0
+    let finalized = 0
     let updated = 0
     const skipped = []
     const failed = []
@@ -144,10 +167,18 @@ export default function WeeklyReportGenerator({
         setProgressLabel(`Generating ${index + 1} of ${targetBatches.length}…`)
         try {
           const result = await generateWeeklyReports({
-            ...buildBatchPayload(target, 'draft'),
+            ...buildBatchPayload(target, 'generated', true),
             feedbackByKey,
           })
-          created += result.created || 0
+          const generatedReports = Array.isArray(result.reports) ? result.reports : []
+          for (const report of generatedReports) {
+            if (report.status === 'approved' || report.status === 'sent') continue
+            await updateWeeklyReport({
+              reportId: report.reportId,
+              status: 'approved',
+            })
+            finalized += 1
+          }
           updated += result.updated || 0
           if (Array.isArray(result.skipped)) skipped.push(...result.skipped)
         } catch (batchError) {
@@ -155,13 +186,13 @@ export default function WeeklyReportGenerator({
         }
       }
 
-      setSummaryBanner({ created, updated, skipped, failed })
+      setSummaryBanner({ created: finalized, updated, skipped, failed })
       if (failed.length > 0) {
-        toast.error(`Generated with ${failed.length} error(s). ${created} created, ${skipped.length} skipped.`)
+        toast.error(`Generated with ${failed.length} error(s). ${finalized} ready for WhatsApp, ${skipped.length} already ready.`)
       } else {
-        toast.success(`Weekly reports generated: ${created} created, ${skipped.length} skipped.`)
+        toast.success(`Weekly reports ready for WhatsApp: ${finalized} finalized, ${skipped.length} already ready.`)
       }
-      onGenerated?.({ created, updated, skipped })
+      onGenerated?.({ created: finalized, updated, skipped })
 
       if (hasPreviewed) {
         const refreshed = await runPreviewAll()
@@ -188,44 +219,58 @@ export default function WeeklyReportGenerator({
 
       <div className="assessment-fields">
         <label className="field-block">
-          <span>Week start date</span>
+          <span>Week start date (Monday)</span>
           <input
             className="assessment-input"
             type="date"
             value={weekStartDate}
-            onChange={(event) => {
-              setWeekStartDate(event.target.value)
-              setHasPreviewed(false)
-              setSummaryBanner(null)
-            }}
+            onChange={(event) => handleDateChange(event.target.value)}
             required
           />
         </label>
         <label className="field-block">
-          <span>Week end date</span>
+          <span>Week end date (Sunday)</span>
           <input
             className="assessment-input"
             type="date"
             value={weekEndDate}
-            onChange={(event) => {
-              setWeekEndDate(event.target.value)
-              setHasPreviewed(false)
-              setSummaryBanner(null)
-            }}
+            onChange={(event) => handleDateChange(event.target.value)}
             required
           />
         </label>
       </div>
 
+      <div className="wa-step-actions" style={{ marginTop: 10 }}>
+        <button
+          className="button button-secondary report-view-button"
+          type="button"
+          onClick={() => applyWeek(shiftReportingWeek(weekStartDate, -1))}
+          disabled={saving || loadingPreview}
+        >
+          <ChevronLeft size={14} /> Previous week
+        </button>
+        <button
+          className="button button-secondary report-view-button"
+          type="button"
+          onClick={() => applyWeek(getMondaySundayWeek(new Date()))}
+          disabled={saving || loadingPreview}
+        >
+          This week
+        </button>
+        <button
+          className="button button-secondary report-view-button"
+          type="button"
+          onClick={() => applyWeek(shiftReportingWeek(weekStartDate, 1))}
+          disabled={saving || loadingPreview}
+        >
+          Next week <ChevronRight size={14} />
+        </button>
+      </div>
+
       {error && <p className="form-error-message" role="alert">{error}</p>}
 
       {summaryBanner && <div className="weekly-summary-banner" role="status">
-        <b>Generation complete:</b> {summaryBanner.created} created, {summaryBanner.updated} updated, {summaryBanner.skipped.length} skipped.
-        {summaryBanner.skipped.length > 0 && (
-          <small>
-            Existing reports were kept safe and not overwritten.
-          </small>
-        )}
+        <b>Ready for WhatsApp:</b> {summaryBanner.created} finalized{summaryBanner.skipped.length > 0 ? `, ${summaryBanner.skipped.length} already finalized` : ''}.
         {summaryBanner.failed?.length > 0 && (
           <small style={{ color: 'var(--danger-text)' }}>
             Errors: {summaryBanner.failed.join(' · ')}
@@ -234,7 +279,7 @@ export default function WeeklyReportGenerator({
       </div>}
 
       <div className="assessment-submit-row">
-        <small>Generates draft reports for all eligible students in your scope for the selected week. Approved and Sent reports are never overwritten.</small>
+        <small>Generates weekly reports directly ready for WhatsApp delivery (no drafts or manual approval needed). Already-finalized reports are skipped.</small>
         <div className="weekly-gen-actions">
           <button
             className="button button-secondary"

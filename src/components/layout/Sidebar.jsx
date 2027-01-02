@@ -4,7 +4,6 @@ import {
   CalendarDays,
   ClipboardCheck,
   FileCheck2,
-  FileClock,
   FileText,
   LayoutDashboard,
   MessageCircle,
@@ -46,7 +45,6 @@ const navSections = [
     caption: 'ADMINISTRATION',
     adminOnly: true,
     items: [
-      { to: '/report-history', label: 'Report history', icon: FileClock, adminOnly: true },
       { to: '/users', label: 'Users', icon: UserPlus, adminOnly: true },
       { to: '/settings', label: 'Settings', icon: Settings, adminOnly: true },
     ],

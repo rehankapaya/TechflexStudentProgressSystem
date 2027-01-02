@@ -1,16 +1,15 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { useSearchParams } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import {
   AlertTriangle,
   ArrowLeft,
   ArrowRight,
   CheckCircle2,
   ClipboardCheck,
-  FileCheck2,
   FileText,
   Lock,
+  MessageCircle,
   RefreshCw,
-  Save,
   Search,
   Send,
   UserCheck,
@@ -30,7 +29,6 @@ import {
 } from '../services/weeklyReportService'
 import {
   canEditReportStatus,
-  REPORT_STATUSES,
 } from '../../netlify/functions-shared/weekly-report-config.mjs'
 
 const EMPTY_LIST = {
@@ -61,7 +59,6 @@ export default function WeeklyParentReports() {
 
   const [search, setSearch] = useState('')
   const [courseFilter, setCourseFilter] = useState('')
-  const [statusFilter, setStatusFilter] = useState('')
   const [weekFilter, setWeekFilter] = useState('')
 
   const reload = useCallback(() => {
@@ -129,39 +126,31 @@ export default function WeeklyParentReports() {
         || String(report.studentName || '').toLocaleLowerCase().includes(query)
         || String(report.studentId || '').toLocaleLowerCase().includes(query)
       const matchesCourse = !courseFilter || report.courseName === courseFilter
-      const matchesStatus = !statusFilter || report.status === statusFilter
       const matchesWeek = !weekFilter || `${report.weekStartDate}|${report.weekEndDate}` === weekFilter
-      return matchesSearch && matchesCourse && matchesStatus && matchesWeek
+      return matchesSearch && matchesCourse && matchesWeek
     })
-  }, [courseFilter, listData.reports, search, statusFilter, weekFilter])
+  }, [courseFilter, listData.reports, search, weekFilter])
 
   const statusCounts = useMemo(() => ({
     total: listData.reports.length,
-    editable: listData.reports.filter((report) => report.status === 'draft' || report.status === 'generated').length,
     approved: listData.reports.filter((report) => report.status === 'approved').length,
     sent: listData.reports.filter((report) => report.status === 'sent').length,
   }), [listData.reports])
 
-  async function saveUpdate({ status, confirmMessage }) {
+  async function finalizeLegacyReport() {
     if (!selectedReport) return
-    if (confirmMessage && !window.confirm(confirmMessage)) return
     setSaving(true)
     try {
-      const payload = {
+      const result = await updateWeeklyReport({
         reportId: selectedReport.reportId,
         instructorFeedback: feedbackDraft,
-      }
-      if (status) payload.status = status
-      const result = await updateWeeklyReport(payload)
+        status: 'approved',
+      })
       setSelectedReport(result.report)
       setFeedbackDraft(result.report.instructorFeedback || '')
-      toast.success(
-        status === 'approved'
-          ? 'Weekly parent report approved and locked.'
-          : 'Weekly parent report updated.',
-      )
+      toast.success('Report finalized and ready for WhatsApp delivery.')
     } catch (saveError) {
-      toast.error(saveError.message || 'Unable to update report.')
+      toast.error(saveError.message || 'Unable to finalize report.')
     } finally {
       setSaving(false)
     }
@@ -173,7 +162,7 @@ export default function WeeklyParentReports() {
       <PageHeader
         eyebrow="WEEKLY PARENT REPORTS"
         title={selectedReport?.studentName ? `${selectedReport.studentName} — Weekly report` : 'Weekly report preview'}
-        description="Mobile-friendly parent report preview with status workflow and weekly feedback."
+        description="Mobile-friendly parent report ready for WhatsApp delivery."
         actions={<>
           <button
             className="button button-secondary"
@@ -202,38 +191,29 @@ export default function WeeklyParentReports() {
             <div className="weekly-action-status">
               <ReportStatusBadge status={selectedReport.status} />
               <span>{isEditable
-                ? 'Editable — save weekly feedback, update status, or approve when ready for Phase 2.6.'
-                : 'This report is locked from ordinary editing. Sent status is reserved for Phase 2.6 WhatsApp delivery.'}</span>
+                ? 'Legacy draft report — finalize it to make it available in WhatsApp delivery.'
+                : 'Ready for WhatsApp delivery. Track academic progress in Progress reports.'}</span>
             </div>
-            {isEditable ? <div className="weekly-action-buttons">
-              <button
-                className="button button-secondary"
-                type="button"
-                disabled={saving}
-                onClick={() => saveUpdate({ status: 'draft' })}
-              >
-                <Save size={14} /> Save Draft
-              </button>
-              <button
-                className="button button-secondary"
-                type="button"
-                disabled={saving}
-                onClick={() => saveUpdate({ status: 'generated' })}
-              >
-                <FileCheck2 size={14} /> Mark Generated
-              </button>
+            {isEditable ? (
               <button
                 className="button button-success"
                 type="button"
                 disabled={saving}
-                onClick={() => saveUpdate({
-                  status: 'approved',
-                  confirmMessage: 'Approve this weekly parent report? Approved reports are protected from ordinary editing and regeneration.',
-                })}
+                onClick={finalizeLegacyReport}
               >
-                <CheckCircle2 size={14} /> Approve Report
+                <CheckCircle2 size={14} /> {saving ? 'Finalizing…' : 'Finalize for WhatsApp'}
               </button>
-            </div> : <span className="weekly-locked-chip"><Lock size={13} /> Protected</span>}
+            ) : (
+              <div className="wa-step-actions">
+                <span className="weekly-locked-chip"><Lock size={13} /> Finalized</span>
+                <Link
+                  className="button button-success"
+                  to={`/whatsapp-delivery?reportId=${encodeURIComponent(selectedReport.reportId)}`}
+                >
+                  <MessageCircle size={14} /> Send via WhatsApp
+                </Link>
+              </div>
+            )}
           </div>
 
           <ParentReportPreview
@@ -241,7 +221,6 @@ export default function WeeklyParentReports() {
             editable={isEditable}
             feedbackValue={feedbackDraft}
             onFeedbackChange={setFeedbackDraft}
-            showStatusHistory
           />
         </div>
       ) : null}
@@ -252,7 +231,7 @@ export default function WeeklyParentReports() {
     <PageHeader
       eyebrow="COMMUNICATION"
       title="Weekly parent reports"
-      description="Generate, review, save as drafts, and approve individual weekly student reports prepared for future WhatsApp delivery."
+      description="Generate individual weekly student reports in one click — ready immediately for WhatsApp delivery."
       actions={<button className="button button-secondary" type="button" onClick={reload} disabled={loading}>
         <RefreshCw size={15} className={loading ? 'spin' : ''} /> Refresh
       </button>}
@@ -273,7 +252,7 @@ export default function WeeklyParentReports() {
         className={`weekly-tab ${activeTab === 'listing' ? 'weekly-tab-active' : ''}`}
         onClick={() => updateParams({ tab: '' })}
       >
-        <FileText size={15} /> Saved reports &amp; history ({listData.reports.length})
+        <FileText size={15} /> Generated reports ({listData.reports.length})
       </button>
       <button
         type="button"
@@ -298,11 +277,10 @@ export default function WeeklyParentReports() {
         onGenerated={() => reload()}
       />
     ) : <>
-      <div className="weekly-stats-grid">
-        <StatCard icon={FileText} label="Total reports" value={statusCounts.total} note="Saved snapshots" tint="blue" />
-        <StatCard icon={Save} label="Draft / Generated" value={statusCounts.editable} note="Editable reports" tint="amber" />
-        <StatCard icon={CheckCircle2} label="Approved" value={statusCounts.approved} note="Locked for delivery" tint="green" />
-        <StatCard icon={Send} label="Sent" value={statusCounts.sent} note="Reserved for Phase 2.6" tint="purple" />
+      <div className="stats-grid report-listing-stats">
+        <StatCard icon={FileText} label="Total reports" value={statusCounts.total} note="Generated snapshots" tint="blue" />
+        <StatCard icon={CheckCircle2} label="Ready for WhatsApp" value={statusCounts.approved} note="No approval needed" tint="green" />
+        <StatCard icon={Send} label="Sent" value={statusCounts.sent} note="Manually confirmed" tint="purple" />
       </div>
 
       <section className="student-filters weekly-listing-filters" aria-label="Filter weekly parent reports">
@@ -326,15 +304,6 @@ export default function WeeklyParentReports() {
           </select>
         </label>
         <label>
-          <span>Status</span>
-          <select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}>
-            <option value="">All statuses</option>
-            {REPORT_STATUSES.map((status) => (
-              <option key={status} value={status}>{status.charAt(0).toUpperCase() + status.slice(1)}</option>
-            ))}
-          </select>
-        </label>
-        <label>
           <span>Reporting week</span>
           <select value={weekFilter} onChange={(event) => setWeekFilter(event.target.value)}>
             <option value="">All weeks</option>
@@ -349,17 +318,17 @@ export default function WeeklyParentReports() {
       <section className="panel student-directory report-listing-panel">
         <div className="table-toolbar">
           <div>
-            <b>Weekly parent report history</b>
-            <small>{filteredReports.length} of {listData.reports.length} report snapshot(s)</small>
+            <b>Generated weekly reports</b>
+            <small>{filteredReports.length} of {listData.reports.length} report(s) · track full progress in Progress reports</small>
           </div>
           <span className="status-pill status-neutral">{filteredReports.length} SHOWN</span>
         </div>
 
         {listData.reports.length === 0 ? <div className="empty-card weekly-inner-empty">
           <div className="empty-illustration"><FileText size={26} /></div>
-          <span className="status-pill status-blue">NO REPORTS SAVED YET</span>
-          <h2>Create your first weekly parent report</h2>
-          <p>Switch to Generate weekly reports to preview and save individual reports for a reporting week.</p>
+          <span className="status-pill status-blue">NO REPORTS GENERATED YET</span>
+          <h2>Generate your first weekly parent reports</h2>
+          <p>Click Generate weekly reports to create parent-ready reports for all active students in one click.</p>
           <button
             className="button button-primary"
             type="button"
@@ -379,7 +348,7 @@ export default function WeeklyParentReports() {
                 <th>REPORTING WEEK</th>
                 <th>AVERAGE</th>
                 <th>STATUS</th>
-                <th>ACTION</th>
+                <th>ACTIONS</th>
               </tr>
             </thead>
             <tbody>
@@ -399,13 +368,23 @@ export default function WeeklyParentReports() {
                   </td>
                   <td><ReportStatusBadge status={report.status} /></td>
                   <td>
-                    <button
-                      className="button button-secondary report-view-button"
-                      type="button"
-                      onClick={() => updateParams({ reportId: report.reportId })}
-                    >
-                      Open <ArrowRight size={14} />
-                    </button>
+                    <div className="wa-step-actions" style={{ flexWrap: 'nowrap' }}>
+                      <button
+                        className="button button-secondary report-view-button"
+                        type="button"
+                        onClick={() => updateParams({ reportId: report.reportId })}
+                      >
+                        View <ArrowRight size={14} />
+                      </button>
+                      {report.status === 'approved' && (
+                        <Link
+                          className="button button-success report-view-button"
+                          to={`/whatsapp-delivery?reportId=${encodeURIComponent(report.reportId)}`}
+                        >
+                          <MessageCircle size={13} /> WhatsApp
+                        </Link>
+                      )}
+                    </div>
                   </td>
                 </tr>
               ))}

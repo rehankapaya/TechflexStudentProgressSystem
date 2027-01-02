@@ -4,6 +4,8 @@ import {
   AlertTriangle,
   ArrowLeft,
   ArrowRight,
+  ChevronLeft,
+  ChevronRight,
   ClipboardCheck,
   FileText,
   GraduationCap,
@@ -23,6 +25,7 @@ import {
   fetchProgressReportListings,
   fetchStudentProgressReport,
 } from '../services/reportService'
+import { getMondaySundayWeek, shiftReportingWeek } from '../utils/reportingWeek'
 
 const EMPTY_LISTING = {
   rows: [],
@@ -84,10 +87,15 @@ function formatLatestPerformance(latest) {
 
 export default function Reports() {
   const [searchParams, setSearchParams] = useSearchParams()
+  const defaultWeek = useMemo(() => getMondaySundayWeek(new Date()), [])
   const selectedStudentKey = searchParams.get('student') || ''
   const selectedEnrollmentKey = searchParams.get('enrollment') || ''
-  const fromDate = searchParams.get('from') || ''
-  const toDate = searchParams.get('to') || ''
+  const showAllDates = searchParams.get('range') === 'all'
+  const fromDate = showAllDates ? '' : (searchParams.get('from') || defaultWeek.weekStartDate)
+  const toDate = showAllDates ? '' : (searchParams.get('to') || defaultWeek.weekEndDate)
+  const isCurrentDefaultWeek = !showAllDates
+    && fromDate === defaultWeek.weekStartDate
+    && toDate === defaultWeek.weekEndDate
   const hasPartialSelection = Boolean(selectedStudentKey) !== Boolean(selectedEnrollmentKey)
   const isDetailView = Boolean(selectedStudentKey && selectedEnrollmentKey)
   const dateRangeInvalid = Boolean(fromDate && toDate && fromDate > toDate)
@@ -197,13 +205,25 @@ export default function Reports() {
     })
   }, [courseFilter, listing.rows, search, statusFilter])
 
-  const hasFilters = Boolean(search || courseFilter || statusFilter !== 'active' || fromDate || toDate)
+  const hasFilters = Boolean(search || courseFilter || statusFilter !== 'active' || showAllDates || !isCurrentDefaultWeek)
+
+  function applyWeek(week) {
+    updateParams({ range: '', from: week.weekStartDate, to: week.weekEndDate })
+  }
+
+  function handleWeekDateChange(value) {
+    if (!value) {
+      updateParams({ range: 'all', from: '', to: '' })
+      return
+    }
+    applyWeek(getMondaySundayWeek(value))
+  }
 
   function clearFilters() {
     setSearch('')
     setCourseFilter('')
     setStatusFilter('active')
-    updateParams({ from: '', to: '' })
+    updateParams({ range: '', from: '', to: '' })
   }
 
   function openStudentReport(row) {
@@ -235,32 +255,53 @@ export default function Reports() {
 
       <section className="student-filters report-date-toolbar" aria-label="Filter report by date range">
         <label>
-          <span>From date</span>
+          <span>From date (Monday)</span>
           <input
             className="assessment-input"
             type="date"
             value={fromDate}
-            onChange={(event) => updateParams({ from: event.target.value })}
+            onChange={(event) => handleWeekDateChange(event.target.value)}
             aria-label="Filter report from date"
           />
         </label>
         <label>
-          <span>To date</span>
+          <span>To date (Sunday)</span>
           <input
             className="assessment-input"
             type="date"
             value={toDate}
-            onChange={(event) => updateParams({ to: event.target.value })}
+            onChange={(event) => handleWeekDateChange(event.target.value)}
             aria-label="Filter report to date"
           />
         </label>
         <div className="report-filter-actions">
-          {(fromDate || toDate) && <button
+          <button
             className="button button-secondary"
             type="button"
-            onClick={() => updateParams({ from: '', to: '' })}
+            onClick={() => applyWeek(shiftReportingWeek(fromDate || defaultWeek.weekStartDate, -1))}
           >
-            <X size={14} /> Clear dates
+            <ChevronLeft size={14} /> Prev week
+          </button>
+          <button
+            className="button button-secondary"
+            type="button"
+            onClick={() => updateParams({ range: '', from: '', to: '' })}
+          >
+            This week
+          </button>
+          <button
+            className="button button-secondary"
+            type="button"
+            onClick={() => applyWeek(shiftReportingWeek(fromDate || defaultWeek.weekStartDate, 1))}
+          >
+            Next week <ChevronRight size={14} />
+          </button>
+          {!showAllDates && <button
+            className="button button-secondary"
+            type="button"
+            onClick={() => updateParams({ range: 'all', from: '', to: '' })}
+          >
+            <X size={14} /> All dates
           </button>}
         </div>
       </section>
@@ -338,35 +379,69 @@ export default function Reports() {
         </select>
       </label>
       <label>
-        <span>From date</span>
+        <span>From date (Monday)</span>
         <input
           className="assessment-input"
           type="date"
           value={fromDate}
-          onChange={(event) => updateParams({ from: event.target.value })}
+          onChange={(event) => handleWeekDateChange(event.target.value)}
           aria-label="Filter assessments from date"
         />
       </label>
       <label>
-        <span>To date</span>
+        <span>To date (Sunday)</span>
         <input
           className="assessment-input"
           type="date"
           value={toDate}
-          onChange={(event) => updateParams({ to: event.target.value })}
+          onChange={(event) => handleWeekDateChange(event.target.value)}
           aria-label="Filter assessments to date"
         />
       </label>
     </section>
 
-    {hasFilters && <div className="report-active-filter-row">
-      <small>
-        {fromDate || toDate
-          ? `Assessment dates: ${fromDate || 'Any start'} to ${toDate || 'Latest'}`
-          : 'All recorded assessment dates'}
-      </small>
-      <button className="text-button" type="button" onClick={clearFilters}>Clear all filters</button>
-    </div>}
+    <div className="report-active-filter-row">
+      <div className="wa-step-actions">
+        <small>
+          {fromDate || toDate
+            ? `Week (Mon–Sun): ${fromDate || 'Any start'} to ${toDate || 'Latest'}`
+            : 'All recorded dates'}
+        </small>
+        <button
+          className="text-button"
+          type="button"
+          onClick={() => applyWeek(shiftReportingWeek(fromDate || defaultWeek.weekStartDate, -1))}
+        >
+          ← Prev week
+        </button>
+        {!isCurrentDefaultWeek && (
+          <button
+            className="text-button"
+            type="button"
+            onClick={() => updateParams({ range: '', from: '', to: '' })}
+          >
+            This week
+          </button>
+        )}
+        <button
+          className="text-button"
+          type="button"
+          onClick={() => applyWeek(shiftReportingWeek(fromDate || defaultWeek.weekStartDate, 1))}
+        >
+          Next week →
+        </button>
+        {!showAllDates && (
+          <button
+            className="text-button"
+            type="button"
+            onClick={() => updateParams({ range: 'all', from: '', to: '' })}
+          >
+            All dates
+          </button>
+        )}
+      </div>
+      {hasFilters && <button className="text-button" type="button" onClick={clearFilters}>Reset filters</button>}
+    </div>
 
     {error ? <section className="panel student-error" role="alert">
       <div className="empty-illustration"><AlertTriangle size={25} /></div>
