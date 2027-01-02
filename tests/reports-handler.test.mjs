@@ -256,3 +256,74 @@ test('returns 400 on invalid query parameters before reading data', async () => 
   assert.equal(response.statusCode, 400)
   assert.equal(touched, false)
 })
+
+test('instructor listing includes students with non-assessment unified progress entries while enforcing scope', async () => {
+  const unifiedDocs = [
+    {
+      id: 'u-1',
+      exists: true,
+      data: () => ({
+        progressEntryId: 'u-1',
+        sourceStudentKey: 'stu-1',
+        sourceEnrollmentKey: 'enr-1',
+        sourceCourseKey: 'c-1',
+        courseName: 'Web Development',
+        timeslot: 'Evening',
+        batchId: JSON.stringify(['Web Development', 'Evening']),
+        progressDate: '2026-12-30',
+        attendanceStatus: 'present',
+        activityTypes: ['learning_activity'],
+        learningActivity: { topic: 'Selection Tool', understanding: 'Good' },
+        assessmentDetails: null,
+        createdBy: 'inst-uzan',
+      }),
+    },
+  ]
+
+  const fakeDb = {
+    getAll: async () => [],
+    collection: (name) => ({
+      doc: (id) => ({ collection: name, id }),
+      get: async () => ({ docs: name === 'student_progress_entries' ? unifiedDocs : [] }),
+      where: (field, operator, value) => ({
+        get: async () => {
+          if (name === 'student_progress_entries') {
+            return { docs: unifiedDocs.filter((doc) => doc.data()[field] === value) }
+          }
+          return { docs: [] }
+        },
+      }),
+    }),
+  }
+
+  const uzanHandler = createReportsHandler({
+    authorize: async () => ({ uid: 'inst-uzan', role: 'instructor' }),
+    getFirestore: () => fakeDb,
+    readStudents: async () => ({ students, statusWarnings: [], dataWarnings: [] }),
+  })
+  const otherHandler = createReportsHandler({
+    authorize: async () => ({ uid: 'inst-other', role: 'instructor' }),
+    getFirestore: () => fakeDb,
+    readStudents: async () => ({ students, statusWarnings: [], dataWarnings: [] }),
+  })
+
+  const uzanRes = await uzanHandler({
+    httpMethod: 'GET',
+    headers: { authorization: 'Bearer uzan' },
+    queryStringParameters: { from: '2026-12-28', to: '2027-01-01' },
+  })
+  const uzanBody = JSON.parse(uzanRes.body)
+  assert.equal(uzanRes.statusCode, 200)
+  assert.equal(uzanBody.rows.length, 1)
+  assert.equal(uzanBody.rows[0].sourceStudentKey, 'stu-1')
+  assert.equal(uzanBody.rows[0].totalAssessments, 0)
+  assert.equal(uzanBody.rows[0].progressEntriesCount, 1)
+  assert.equal(uzanBody.rows[0].averagePercentage, null)
+
+  const otherRes = await otherHandler({
+    httpMethod: 'GET',
+    headers: { authorization: 'Bearer other' },
+    queryStringParameters: { from: '2026-12-28', to: '2027-01-01' },
+  })
+  assert.equal(JSON.parse(otherRes.body).rows.length, 0)
+})

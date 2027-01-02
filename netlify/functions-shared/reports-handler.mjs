@@ -92,6 +92,7 @@ async function handleListing(getFirestore, readStudents, user, dateRange) {
     students: source.students,
     assessments: merged.assessments,
     results: merged.results,
+    unifiedEntries,
     dateRange,
     user,
     statusWarnings: source.statusWarnings || [],

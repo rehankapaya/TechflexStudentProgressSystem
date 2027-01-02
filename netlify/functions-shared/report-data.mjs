@@ -255,6 +255,7 @@ export function buildStudentProgressListings({
   students = [],
   assessments = [],
   results = [],
+  unifiedEntries = [],
   dateRange = { from: null, to: null },
   user,
   statusWarnings = [],
@@ -316,9 +317,22 @@ export function buildStudentProgressListings({
     matchedAssessmentIds.add(assessment.id)
   }
 
+  const permittedUnifiedEntries = user.role === 'admin'
+    ? unifiedEntries
+    : unifiedEntries.filter((entry) => entry?.createdBy === user.uid)
+  const unifiedCountByPair = new Map()
+  for (const entry of permittedUnifiedEntries) {
+    if (!entry || !matchesDateRange(entry.progressDate, dateRange)) continue
+    if (!entry.sourceStudentKey || !entry.sourceEnrollmentKey) continue
+    const key = pairKey(entry.sourceStudentKey, entry.sourceEnrollmentKey)
+    if (!enrollmentLookup.has(key)) continue
+    unifiedCountByPair.set(key, (unifiedCountByPair.get(key) || 0) + 1)
+  }
+
   const entriesToList = user.role === 'admin'
     ? [...enrollmentLookup.entries()]
-    : [...historyByPair.keys()].map((key) => [key, enrollmentLookup.get(key)])
+    : [...new Set([...historyByPair.keys(), ...unifiedCountByPair.keys()])]
+      .map((key) => [key, enrollmentLookup.get(key)])
 
   const rows = entriesToList.map(([key, { student, enrollment }]) => {
     const history = historyByPair.get(key) || []
@@ -337,6 +351,7 @@ export function buildStudentProgressListings({
       totalAssessments: summary.totalAssessments,
       presentAssessments: summary.presentAssessments,
       absentAssessments: summary.absentAssessments,
+      progressEntriesCount: unifiedCountByPair.get(key) || 0,
       averagePercentage: summary.averagePercentage,
       latestAssessment: summary.latestAssessment,
       performanceIndicator: summary.performanceIndicator,

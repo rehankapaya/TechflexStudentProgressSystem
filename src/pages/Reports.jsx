@@ -296,7 +296,7 @@ export default function Reports() {
     {listing.scope?.mode === 'owned-assessments' && !loading && !error && (
       <div className="report-scope-note" role="status">
         <UserCheck size={16} />
-        <span>Showing only students and assessments within your instructor scope (assessments you created).</span>
+        <span>Showing only students and progress records within your instructor scope (entries and assessments you created).</span>
       </div>
     )}
 
@@ -381,7 +381,7 @@ export default function Reports() {
         <span className="status-pill status-blue">LIVE SOURCE &amp; PULSE ASSESSMENTS</span>
         <h2>No progress reports available yet</h2>
         <p>{listing.scope?.mode === 'owned-assessments'
-          ? 'Students appear here after you create assessments for them inside the selected date range.'
+          ? 'Students appear here after you record progress entries or assessments for them inside the selected date range.'
           : 'No enrolled student records were found for this view.'}</p>
         <div className="empty-footnote">Master student and course records remain in the existing TechFlex Management System.</div>
       </section>
@@ -433,6 +433,9 @@ export default function Reports() {
                       <b>{row.totalAssessments}</b>
                       {row.totalAssessments > 0 && (
                         <small>{row.presentAssessments} present · {row.absentAssessments} absent</small>
+                      )}
+                      {row.totalAssessments === 0 && row.progressEntriesCount > 0 && (
+                        <small>{row.progressEntriesCount} daily {row.progressEntriesCount === 1 ? 'entry' : 'entries'}</small>
                       )}
                     </div>
                   </td>
