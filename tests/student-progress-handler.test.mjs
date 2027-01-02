@@ -18,6 +18,7 @@ function createFakeStore() {
         id,
         get: async () => makeSnap(id),
         update: async (data) => entries.set(id, { ...entries.get(id), ...structuredClone(data) }),
+        delete: async () => entries.delete(id),
       }),
       get: async () => ({ docs: [...entries.keys()].map(makeSnap) }),
       where: (field, op, value) => ({
@@ -73,7 +74,7 @@ test('saves unified entries, prevents duplicates, supports PATCH, and enforces i
 
   // Unauthenticated & unsupported method.
   assert.equal((await handler({ httpMethod: 'GET', headers: {} })).statusCode, 401)
-  assert.equal((await handler({ httpMethod: 'DELETE', headers: {} })).statusCode, 405)
+  assert.equal((await handler({ httpMethod: 'PUT', headers: {} })).statusCode, 405)
 
   // Instructor 1 creates entry.
   const createRes = await handler({
@@ -124,4 +125,57 @@ test('saves unified entries, prevents duplicates, supports PATCH, and enforces i
     queryStringParameters: {},
   })).body)
   assert.equal(adminList.entries.length, 1)
+
+  // DELETE validation and authorization.
+  assert.equal((await handler({
+    httpMethod: 'DELETE',
+    headers: {},
+    queryStringParameters: { progressEntryId: entryId },
+  })).statusCode, 401)
+  assert.equal((await handler({
+    httpMethod: 'DELETE',
+    headers: { authorization: 'Bearer inst1' },
+    queryStringParameters: {},
+  })).statusCode, 400)
+  assert.equal((await handler({
+    httpMethod: 'DELETE',
+    headers: { authorization: 'Bearer inst1' },
+    queryStringParameters: { progressEntryId: entryId, extra: '1' },
+  })).statusCode, 400)
+  assert.equal((await handler({
+    httpMethod: 'DELETE',
+    headers: { authorization: 'Bearer inst1' },
+    queryStringParameters: { progressEntryId: 'missing-id' },
+  })).statusCode, 404)
+  assert.equal((await handler({
+    httpMethod: 'DELETE',
+    headers: { authorization: 'Bearer inst2' },
+    queryStringParameters: { progressEntryId: entryId },
+  })).statusCode, 403)
+
+  // Instructor 1 deletes own entry.
+  const deleteRes = await handler({
+    httpMethod: 'DELETE',
+    headers: { authorization: 'Bearer inst1' },
+    queryStringParameters: { progressEntryId: entryId },
+  })
+  assert.equal(deleteRes.statusCode, 200)
+  assert.deepEqual(JSON.parse(deleteRes.body), { deleted: true, progressEntryId: entryId })
+  assert.equal(store.entries.size, 0)
+
+  // Admin can delete an entry created by an instructor.
+  const secondRes = await handler({
+    httpMethod: 'POST',
+    headers: { authorization: 'Bearer inst1' },
+    body: JSON.stringify(postBody),
+  })
+  assert.equal(secondRes.statusCode, 201)
+  const secondEntryId = JSON.parse(secondRes.body).entries[0].progressEntryId
+  const adminDeleteRes = await handler({
+    httpMethod: 'DELETE',
+    headers: { authorization: 'Bearer admin' },
+    queryStringParameters: { progressEntryId: secondEntryId },
+  })
+  assert.equal(adminDeleteRes.statusCode, 200)
+  assert.equal(store.entries.size, 0)
 })

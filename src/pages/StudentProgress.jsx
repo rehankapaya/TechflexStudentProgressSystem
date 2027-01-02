@@ -13,6 +13,7 @@ import {
   Save,
   Search,
   Sparkles,
+  Trash2,
   UserCheck,
   Users,
 } from 'lucide-react'
@@ -30,6 +31,7 @@ import {
 } from '../../netlify/functions-shared/student-progress-config.mjs'
 import { fetchCoursesAndBatches } from '../services/catalogService'
 import {
+  deleteStudentProgressEntry,
   fetchStudentProgressEntries,
   saveStudentProgressEntries,
   updateStudentProgressEntry,
@@ -68,10 +70,11 @@ export default function StudentProgress() {
   const [savedEntries, setSavedEntries] = useState([])
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
+  const [deletingId, setDeletingId] = useState('')
   const [error, setError] = useState('')
   const [refreshTick, setRefreshTick] = useState(0)
 
-  const [mode, setMode] = useState('individual') // 'individual' | 'batch'
+  const [mode, setMode] = useState('individual') // 'individual' | 'course'
 
   // Simplified Individual Student Entry directory filters (preserved across saves!)
   const [directoryCourseFilter, setDirectoryCourseFilter] = useState('')
@@ -204,6 +207,32 @@ export default function StudentProgress() {
   function returnToDirectory() {
     setActiveIndividualTarget(null)
     resetActivityForm()
+  }
+
+  async function handleDeleteEntry(entry) {
+    if (!entry?.progressEntryId) return
+    const label = entry.studentNameSnapshot || entry.studentIdSnapshot || 'this student'
+    const topicHint = entry.learningActivity?.topic || entry.assessmentDetails?.title
+    const detail = topicHint ? ` (${topicHint})` : ''
+    const confirmed = window.confirm(
+      `Delete the progress entry for ${label} on ${entry.progressDate}${detail}?\n\nThis cannot be undone. Already-approved weekly parent report snapshots will not be affected.`,
+    )
+    if (!confirmed) return
+
+    setDeletingId(entry.progressEntryId)
+    try {
+      await deleteStudentProgressEntry(entry.progressEntryId)
+      setSavedEntries((current) => current.filter((item) => item.progressEntryId !== entry.progressEntryId))
+      if (editingEntryId === entry.progressEntryId || existingIndividualEntry?.progressEntryId === entry.progressEntryId) {
+        setActiveIndividualTarget(null)
+        resetActivityForm()
+      }
+      toast.success(`Deleted progress entry for ${label} (${entry.progressDate}).`)
+    } catch (deleteError) {
+      toast.error(deleteError.message || 'Unable to delete progress entry.')
+    } finally {
+      setDeletingId('')
+    }
   }
 
   function loadEntryIntoForm(entry) {
@@ -761,10 +790,25 @@ export default function StudentProgress() {
               <div className="assessment-submit-row">
                 <small>Saved to the selected enrollment. Returns to Active Students with your filters preserved.</small>
                 <div className="wa-step-actions">
-                  <button className="button button-secondary" type="button" onClick={returnToDirectory} disabled={saving}>
+                  {(() => {
+                    const entryToDelete = editingEntryId
+                      ? (savedEntries.find((e) => e.progressEntryId === editingEntryId) || existingIndividualEntry)
+                      : existingIndividualEntry
+                    return entryToDelete ? (
+                      <button
+                        className="button button-secondary wa-danger-btn"
+                        type="button"
+                        disabled={saving || Boolean(deletingId)}
+                        onClick={() => handleDeleteEntry(entryToDelete)}
+                      >
+                        <Trash2 size={14} /> {deletingId ? 'Deleting…' : 'Delete Entry'}
+                      </button>
+                    ) : null
+                  })()}
+                  <button className="button button-secondary" type="button" onClick={returnToDirectory} disabled={saving || Boolean(deletingId)}>
                     Cancel
                   </button>
-                  <button className="button button-primary" type="submit" disabled={saving}>
+                  <button className="button button-primary" type="submit" disabled={saving || Boolean(deletingId)}>
                     <Save size={15} /> {saving ? 'Saving…' : (editingEntryId || existingIndividualEntry ? 'Update Progress' : 'Save Progress')}
                   </button>
                 </div>
@@ -1053,7 +1097,7 @@ export default function StudentProgress() {
                     <th>ATTENDANCE</th>
                     <th>ACTIVITIES</th>
                     <th>ASSESSMENT</th>
-                    <th>EDIT</th>
+                    <th>ACTIONS</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -1095,9 +1139,25 @@ export default function StudentProgress() {
                         ) : <span className="report-muted">—</span>}
                       </td>
                       <td>
-                        <button className="button button-secondary report-view-button" type="button" onClick={() => loadEntryIntoForm(entry)}>
-                          <Edit3 size={13} /> Edit
-                        </button>
+                        <div className="wa-step-actions" style={{ flexWrap: 'nowrap' }}>
+                          <button
+                            className="button button-secondary report-view-button"
+                            type="button"
+                            disabled={deletingId === entry.progressEntryId}
+                            onClick={() => loadEntryIntoForm(entry)}
+                          >
+                            <Edit3 size={13} /> Edit
+                          </button>
+                          <button
+                            className="button button-secondary report-view-button wa-danger-btn"
+                            type="button"
+                            disabled={deletingId === entry.progressEntryId}
+                            aria-label={`Delete progress entry for ${entry.studentNameSnapshot || entry.studentIdSnapshot} on ${entry.progressDate}`}
+                            onClick={() => handleDeleteEntry(entry)}
+                          >
+                            <Trash2 size={13} /> {deletingId === entry.progressEntryId ? 'Deleting…' : 'Delete'}
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   ))}

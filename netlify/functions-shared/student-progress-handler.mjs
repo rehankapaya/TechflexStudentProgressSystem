@@ -260,6 +260,33 @@ async function handlePatch(getFirestore, getSourceBatch, user, payload, serverTi
   }
 }
 
+async function handleDelete(getFirestore, user, queryStringParameters = {}) {
+  const params = queryStringParameters || {}
+  for (const key of Object.keys(params)) {
+    if (key !== 'progressEntryId') {
+      throw new HttpError(400, `Unsupported query parameter: ${key}.`)
+    }
+  }
+  const progressEntryId = typeof params.progressEntryId === 'string' ? params.progressEntryId.trim() : ''
+  if (!progressEntryId) {
+    throw new HttpError(400, 'Progress entry ID is required.')
+  }
+
+  const firestore = getFirestore()
+  const ref = firestore.collection('student_progress_entries').doc(progressEntryId)
+  const existingSnap = await ref.get()
+  if (!existingSnap?.exists) {
+    throw new HttpError(404, 'Progress entry not found.')
+  }
+  const existing = projectProgressEntry(existingSnap)
+  if (user.role === 'instructor' && existing.createdBy !== user.uid) {
+    throw new HttpError(403, 'You do not have permission to delete this progress entry.')
+  }
+
+  await ref.delete()
+  return { deleted: true, progressEntryId }
+}
+
 export function createStudentProgressHandler({
   authorize,
   getFirestore,
@@ -269,8 +296,8 @@ export function createStudentProgressHandler({
   logger = console,
 }) {
   return async function handler(event) {
-    if (!['GET', 'POST', 'PATCH'].includes(event.httpMethod)) {
-      return response(405, { error: 'Method not allowed.' }, { allow: 'GET, POST, PATCH' })
+    if (!['GET', 'POST', 'PATCH', 'DELETE'].includes(event.httpMethod)) {
+      return response(405, { error: 'Method not allowed.' }, { allow: 'GET, POST, PATCH, DELETE' })
     }
 
     const tokenMatch = getAuthorizationHeader(event.headers).match(/^Bearer\s+(\S+)$/i)
@@ -283,6 +310,11 @@ export function createStudentProgressHandler({
       if (event.httpMethod === 'GET') {
         const filters = parseGetFilters(event.queryStringParameters)
         return response(200, await handleGet(getFirestore, user, filters))
+      }
+
+      if (event.httpMethod === 'DELETE') {
+        const result = await handleDelete(getFirestore, user, event.queryStringParameters)
+        return response(200, result)
       }
 
       if (Object.keys(event.queryStringParameters || {}).length > 0) {

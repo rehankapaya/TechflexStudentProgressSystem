@@ -38,3 +38,13 @@ export async function updateStudentProgressEntry(payload) {
   }
   return result.entry
 }
+
+export async function deleteStudentProgressEntry(progressEntryId) {
+  return fetchPulseFunction(
+    'student-progress',
+    auth?.currentUser,
+    'student progress entry',
+    fetch,
+    { method: 'DELETE', query: { progressEntryId } },
+  )
+}
