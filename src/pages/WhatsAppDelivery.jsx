@@ -8,6 +8,7 @@ import {
   Download,
   ExternalLink,
   Layers,
+  LoaderCircle,
   MessageCircle,
   RefreshCw,
   Search,
@@ -58,10 +59,10 @@ export default function WhatsAppDelivery() {
 
   const [search, setSearch] = useState('')
   const [courseFilter, setCourseFilter] = useState('')
-  const [batchFilter, setBatchFilter] = useState('')
   const [weekFilter, setWeekFilter] = useState('')
   const [statusFilter, setStatusFilter] = useState('')
   const [batchIndex, setBatchIndex] = useState(0)
+  const [openingReportId, setOpeningReportId] = useState('')
 
   const reload = useCallback(() => {
     setRefreshTick((tick) => tick + 1)
@@ -105,12 +106,11 @@ export default function WhatsAppDelivery() {
         || String(report.studentName || '').toLocaleLowerCase().includes(query)
         || String(report.studentId || '').toLocaleLowerCase().includes(query)
       const matchesCourse = !courseFilter || report.courseName === courseFilter
-      const matchesBatch = !batchFilter || report.batchId === batchFilter
       const matchesWeek = !weekFilter || `${report.weekStartDate}|${report.weekEndDate}` === weekFilter
       const matchesStatus = !statusFilter || row.deliveryStatus === statusFilter
-      return matchesSearch && matchesCourse && matchesBatch && matchesWeek && matchesStatus
+      return matchesSearch && matchesCourse && matchesWeek && matchesStatus
     })
-  }, [batchFilter, courseFilter, data.rows, search, statusFilter, weekFilter])
+  }, [courseFilter, data.rows, search, statusFilter, weekFilter])
 
   const batchRows = useMemo(() => filteredRows, [filteredRows])
   const batchStats = useMemo(() => ({
@@ -146,6 +146,42 @@ export default function WhatsAppDelivery() {
       reload()
     } catch (downloadError) {
       toast.error(downloadError.message || 'Unable to generate PDF.')
+    }
+  }
+
+  async function quickSendToWhatsApp(row) {
+    if (!row.contact.isValid) {
+      toast.error(row.contact.error || 'Parent phone number is missing or invalid.')
+      return
+    }
+    setOpeningReportId(row.reportId)
+    const waWindow = window.open('', '_blank')
+    if (waWindow) waWindow.opener = null
+    try {
+      const result = await runWhatsAppDeliveryAction({
+        action: 'prepare_whatsapp',
+        reportId: row.reportId,
+        generateLink: true,
+      })
+      if (!result.whatsappUrl) {
+        throw new Error('Unable to generate WhatsApp Click-to-Chat link.')
+      }
+      if (waWindow && !waWindow.closed) {
+        waWindow.location.href = result.whatsappUrl
+      } else {
+        window.open(result.whatsappUrl, '_blank', 'noopener,noreferrer')
+      }
+      await runWhatsAppDeliveryAction({
+        action: 'mark_opened',
+        reportId: row.reportId,
+      })
+      toast.success('WhatsApp opened. Attach the downloaded PDF and press Send manually.')
+      reload()
+    } catch (sendError) {
+      if (waWindow && !waWindow.closed) waWindow.close()
+      toast.error(sendError.message || 'Unable to open WhatsApp.')
+    } finally {
+      setOpeningReportId('')
     }
   }
 
@@ -238,24 +274,11 @@ export default function WhatsAppDelivery() {
           </label>
           <label>
             <span>Course</span>
-            <select value={courseFilter} onChange={(event) => { setCourseFilter(event.target.value); setBatchFilter(''); setBatchIndex(0) }}>
+            <select value={courseFilter} onChange={(event) => { setCourseFilter(event.target.value); setBatchIndex(0) }}>
               <option value="">All courses</option>
               {data.filterOptions.courses.map((course) => (
                 <option key={course} value={course}>{course}</option>
               ))}
-            </select>
-          </label>
-          <label>
-            <span>Batch</span>
-            <select value={batchFilter} onChange={(event) => { setBatchFilter(event.target.value); setBatchIndex(0) }}>
-              <option value="">All batches</option>
-              {data.filterOptions.batches
-                .filter((batch) => !courseFilter || batch.courseName === courseFilter)
-                .map((batch) => (
-                  <option key={batch.batchId} value={batch.batchId}>
-                    {courseFilter ? batch.timeslot : `${batch.courseName} · ${batch.timeslot}`}
-                  </option>
-                ))}
             </select>
           </label>
           <label>
@@ -400,11 +423,35 @@ export default function WhatsAppDelivery() {
                             <Download size={13} /> PDF
                           </button>
                           <button
-                            className="button button-primary report-view-button"
+                            className="button button-success report-view-button"
+                            type="button"
+                            disabled={
+                              !row.contact.isValid
+                              || row.deliveryStatus === 'manually_confirmed'
+                              || row.deliveryStatus === 'failed'
+                              || openingReportId === row.reportId
+                            }
+                            onClick={() => quickSendToWhatsApp(row)}
+                            title={
+                              !row.contact.isValid
+                                ? (row.contact.error || 'Invalid or missing parent phone number')
+                                : row.deliveryStatus === 'manually_confirmed'
+                                  ? 'Already manually confirmed'
+                                  : row.deliveryStatus === 'failed'
+                                    ? 'Open Details to retry failed delivery'
+                                    : 'Prepare secure link and open WhatsApp Click-to-Chat'
+                            }
+                          >
+                            {openingReportId === row.reportId
+                              ? <LoaderCircle size={13} className="spin" />
+                              : <MessageCircle size={13} />} Send to WhatsApp
+                          </button>
+                          <button
+                            className="button button-secondary report-view-button"
                             type="button"
                             onClick={() => updateParams({ reportId: row.reportId })}
                           >
-                            <ExternalLink size={13} /> Send Report
+                            <ExternalLink size={13} /> Details
                           </button>
                         </div>
                       </td>

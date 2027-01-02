@@ -35,8 +35,7 @@ export default function Students() {
   const [error, setError] = useState('')
   const [search, setSearch] = useState('')
   const [courseFilter, setCourseFilter] = useState('')
-  const [timeslotFilter, setTimeslotFilter] = useState('')
-  const [statusFilter, setStatusFilter] = useState('')
+  const [statusFilter, setStatusFilter] = useState('active')
 
   const refresh = useCallback(async () => {
     setLoading(true)
@@ -72,10 +71,22 @@ export default function Students() {
   )), [result.students])
 
   const courses = useMemo(() => uniqueValues(rows.map(({ enrollment }) => enrollment?.courseName)), [rows])
-  const timeslots = useMemo(() => uniqueValues(rows.map(({ enrollment }) => enrollment?.timeslot)), [rows])
   const statuses = useMemo(() => {
-    const values = uniqueValues(rows.map(({ enrollment }) => enrollment?.courseStatus))
-    return rows.some(({ enrollment }) => !enrollment?.courseStatus) ? ['__missing__', ...values] : values
+    const unique = new Map([['active', 'Active']])
+    for (const { enrollment } of rows) {
+      const raw = typeof enrollment?.courseStatus === 'string' ? enrollment.courseStatus.trim() : ''
+      if (!raw) continue
+      const key = raw.toLowerCase()
+      if (!unique.has(key)) {
+        unique.set(key, raw)
+      }
+    }
+    const list = [...unique.entries()].map(([value, label]) => ({ value, label }))
+    list.sort((a, b) => (a.value === 'active' ? -1 : b.value === 'active' ? 1 : a.label.localeCompare(b.label)))
+    if (rows.some(({ enrollment }) => !enrollment?.courseStatus)) {
+      list.push({ value: '__missing__', label: '(missing)' })
+    }
+    return list
   }, [rows])
   const filteredRows = useMemo(() => {
     const query = search.trim().toLocaleLowerCase()
@@ -85,12 +96,11 @@ export default function Students() {
         || String(student.studentId || '').toLocaleLowerCase().includes(query)
       return matchesSearch
         && (!courseFilter || enrollment?.courseName === courseFilter)
-        && (!timeslotFilter || enrollment?.timeslot === timeslotFilter)
         && (!statusFilter || (statusFilter === '__missing__'
           ? !enrollment?.courseStatus
-          : enrollment?.courseStatus === statusFilter))
+          : String(enrollment?.courseStatus || '').trim().toLowerCase() === statusFilter))
     })
-  }, [courseFilter, rows, search, statusFilter, timeslotFilter])
+  }, [courseFilter, rows, search, statusFilter])
 
   return <>
     <PageHeader
@@ -125,8 +135,7 @@ export default function Students() {
         <section className="student-filters" aria-label="Filter students">
           <label className="student-search"><Search size={16} /><input type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search by student name or ID" aria-label="Search by student name or ID" /></label>
           <label><span>Course</span><select value={courseFilter} onChange={(event) => setCourseFilter(event.target.value)} aria-label="Filter by course"><option value="">All courses</option>{courses.map((course) => <option key={course} value={course}>{course}</option>)}</select></label>
-          <label><span>Timeslot</span><select value={timeslotFilter} onChange={(event) => setTimeslotFilter(event.target.value)} aria-label="Filter by timeslot"><option value="">All timeslots</option>{timeslots.map((timeslot) => <option key={timeslot} value={timeslot}>{timeslot}</option>)}</select></label>
-          <label><span>Enrollment status</span><select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)} aria-label="Filter by enrollment status"><option value="">All statuses</option>{statuses.map((status) => <option key={status} value={status}>{status === '__missing__' ? '(missing)' : status}</option>)}</select></label>
+          <label><span>Enrollment status</span><select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)} aria-label="Filter by enrollment status"><option value="">All statuses</option>{statuses.map((status) => <option key={status.value} value={status.value}>{status.label}</option>)}</select></label>
         </section>
 
         <section className="panel student-directory">

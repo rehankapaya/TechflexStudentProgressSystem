@@ -49,9 +49,8 @@ export default function Batches() {
   const [error, setError] = useState('')
   const [search, setSearch] = useState('')
   const [courseFilter, setCourseFilter] = useState('')
-  const [timeslotFilter, setTimeslotFilter] = useState('')
-  const [studentStatusFilter, setStudentStatusFilter] = useState('all')
-  const [enrollmentStatusFilter, setEnrollmentStatusFilter] = useState('all')
+  const [studentStatusFilter, setStudentStatusFilter] = useState('active')
+  const [enrollmentStatusFilter, setEnrollmentStatusFilter] = useState('active')
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -81,16 +80,34 @@ export default function Batches() {
   }, [])
 
   const courses = useMemo(() => uniqueValues(result.batches.map((batch) => batch.courseName)), [result.batches])
-  const timeslots = useMemo(() => uniqueValues(result.batches.map((batch) => batch.timeslot)), [result.batches])
-  const enrollmentStatuses = useMemo(() => uniqueValues(result.batches.flatMap((batch) => (
-    batch.students.flatMap((student) => student.enrollments.map((enrollment) => enrollment.courseStatus))
-  ))), [result.batches])
+  const enrollmentStatuses = useMemo(() => {
+    const unique = new Map([['active', 'Active']])
+    let hasMissing = false
+    for (const batch of result.batches) {
+      for (const student of batch.students) {
+        for (const enrollment of student.enrollments) {
+          const raw = typeof enrollment.courseStatus === 'string' ? enrollment.courseStatus.trim() : ''
+          if (!raw) {
+            hasMissing = true
+            continue
+          }
+          const key = raw.toLowerCase()
+          if (!unique.has(key)) {
+            unique.set(key, raw)
+          }
+        }
+      }
+    }
+    const list = [...unique.entries()].map(([value, label]) => ({ value, label }))
+    list.sort((a, b) => (a.value === 'active' ? -1 : b.value === 'active' ? 1 : a.label.localeCompare(b.label)))
+    if (hasMissing) list.push({ value: '__missing__', label: '(missing)' })
+    return list
+  }, [result.batches])
 
   const filteredBatches = useMemo(() => {
     const query = search.trim().toLocaleLowerCase()
     return result.batches.flatMap((batch) => {
-      if ((courseFilter && batch.courseName !== courseFilter)
-        || (timeslotFilter && batch.timeslot !== timeslotFilter)) return []
+      if (courseFilter && batch.courseName !== courseFilter) return []
 
       const batchMatchesSearch = !query
         || batch.courseName.toLocaleLowerCase().includes(query)
@@ -104,14 +121,14 @@ export default function Batches() {
           enrollmentStatusFilter === 'all'
             || (enrollmentStatusFilter === '__missing__'
               ? !enrollment.courseStatus
-              : enrollment.courseStatus === enrollmentStatusFilter)
+              : String(enrollment.courseStatus || '').trim().toLowerCase() === enrollmentStatusFilter)
         ))
         return enrollments.length > 0 ? [{ ...student, enrollments }] : []
       })
       if (students.length === 0) return []
       return [{ ...batch, ...visibleCounts(students), students }]
     })
-  }, [courseFilter, enrollmentStatusFilter, result.batches, search, studentStatusFilter, timeslotFilter])
+  }, [courseFilter, enrollmentStatusFilter, result.batches, search, studentStatusFilter])
 
   return <>
     <PageHeader
@@ -149,14 +166,11 @@ export default function Batches() {
           <label><span>Course</span><select value={courseFilter} onChange={(event) => setCourseFilter(event.target.value)} aria-label="Filter batches by course">
             <option value="">All courses</option>{courses.map((course) => <option key={course} value={course}>{course.trim()}</option>)}
           </select></label>
-          <label><span>Timeslot</span><select value={timeslotFilter} onChange={(event) => setTimeslotFilter(event.target.value)} aria-label="Filter batches by timeslot">
-            <option value="">All timeslots</option>{timeslots.map((timeslot) => <option key={timeslot} value={timeslot}>{timeslot}</option>)}
-          </select></label>
           <label><span>Student status</span><select value={studentStatusFilter} onChange={(event) => setStudentStatusFilter(event.target.value)} aria-label="Filter by student status">
             <option value="all">All students</option><option value="active">Active</option><option value="inactive">Inactive</option><option value="other">Other / missing</option>
           </select></label>
           <label><span>Enrollment status</span><select value={enrollmentStatusFilter} onChange={(event) => setEnrollmentStatusFilter(event.target.value)} aria-label="Filter by enrollment status">
-            <option value="all">All statuses</option>{enrollmentStatuses.map((status) => <option key={status} value={status}>{status}</option>)}
+            <option value="all">All statuses</option>{enrollmentStatuses.map((status) => <option key={status.value} value={status.value}>{status.label}</option>)}
           </select></label>
         </section>
 

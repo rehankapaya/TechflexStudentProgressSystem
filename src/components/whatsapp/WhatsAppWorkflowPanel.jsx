@@ -136,11 +136,33 @@ export default function WhatsAppWorkflowPanel({ row, onUpdated, onNextInBatch })
   }
 
   async function handleOpenWhatsApp() {
-    if (!whatsappUrl) return
     setBusyAction('open')
     setLocalError('')
-    window.open(whatsappUrl, '_blank', 'noopener,noreferrer')
+    let targetUrl = whatsappUrl
+    let waWindow = null
     try {
+      if (!targetUrl) {
+        waWindow = window.open('', '_blank')
+        if (waWindow) waWindow.opener = null
+        const result = await runWhatsAppDeliveryAction({
+          action: 'prepare_whatsapp',
+          reportId: report.reportId,
+          shareUrl: shareUrl || undefined,
+          generateLink: !shareUrl,
+        })
+        targetUrl = result.whatsappUrl
+        setWhatsappUrl(result.whatsappUrl)
+        setMessagePreview(result.message)
+        if (result.shareUrl) setShareUrl(result.shareUrl)
+        if (result.expiresAt) setLinkExpiresAt(result.expiresAt)
+        if (waWindow && !waWindow.closed) {
+          waWindow.location.href = targetUrl
+        } else {
+          window.open(targetUrl, '_blank', 'noopener,noreferrer')
+        }
+      } else {
+        window.open(targetUrl, '_blank', 'noopener,noreferrer')
+      }
       await runWhatsAppDeliveryAction({
         action: 'mark_opened',
         reportId: report.reportId,
@@ -148,7 +170,9 @@ export default function WhatsAppWorkflowPanel({ row, onUpdated, onNextInBatch })
       toast.success('WhatsApp opened. Attach the downloaded PDF and press Send manually.')
       onUpdated?.()
     } catch (error) {
-      setLocalError(error.message || 'WhatsApp opened, but status could not be updated.')
+      if (waWindow && !waWindow.closed) waWindow.close()
+      setLocalError(error.message || 'Unable to open WhatsApp.')
+      toast.error(error.message || 'Unable to open WhatsApp.')
     } finally {
       setBusyAction('')
     }
@@ -317,14 +341,15 @@ export default function WhatsAppWorkflowPanel({ row, onUpdated, onNextInBatch })
             {busyAction === 'prepare' ? <LoaderCircle size={14} className="spin" /> : <MessageCircle size={14} />}
             {messagePreview ? 'Refresh preview' : 'Preview message'}
           </button>
-          {whatsappUrl && !isConfirmed && (
+          {!isConfirmed && !isFailed && (
             <button
-              className="button button-primary"
+              className="button button-success"
               type="button"
               onClick={handleOpenWhatsApp}
-              disabled={Boolean(busyAction)}
+              disabled={Boolean(busyAction) || !contact.isValid}
             >
-              <ExternalLink size={14} /> Open WhatsApp
+              {busyAction === 'open' ? <LoaderCircle size={14} className="spin" /> : <ExternalLink size={14} />}
+              Send to WhatsApp
             </button>
           )}
         </div>

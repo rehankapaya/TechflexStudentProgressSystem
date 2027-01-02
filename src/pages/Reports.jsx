@@ -42,6 +42,26 @@ function formatPercent(value) {
   return typeof value === 'number' && Number.isFinite(value) ? `${value.toFixed(2)}%` : '—'
 }
 
+function getRowStatus(row) {
+  const courseStatus = String(row.courseStatus || '').trim()
+  const studentStatus = String(row.studentStatus || '').trim()
+  if (courseStatus.toLowerCase() === 'active' && studentStatus.toLowerCase() === 'active') {
+    return 'active'
+  }
+  if (courseStatus && courseStatus.toLowerCase() !== 'active') {
+    return courseStatus.toLowerCase()
+  }
+  if (studentStatus && studentStatus.toLowerCase() !== 'active') {
+    return studentStatus.toLowerCase()
+  }
+  return courseStatus ? courseStatus.toLowerCase() : '__missing__'
+}
+
+function formatStatusLabel(status) {
+  if (status === '__missing__') return '(missing)'
+  return status.charAt(0).toUpperCase() + status.slice(1)
+}
+
 function formatLatestPerformance(latest) {
   if (!latest) return <span className="report-muted">No assessments</span>
   if (latest.resultStatus === 'absent') {
@@ -85,7 +105,7 @@ export default function Reports() {
 
   const [search, setSearch] = useState('')
   const [courseFilter, setCourseFilter] = useState('')
-  const [batchFilter, setBatchFilter] = useState('')
+  const [statusFilter, setStatusFilter] = useState('active')
 
   const error = validationError || fetchError
 
@@ -154,14 +174,16 @@ export default function Reports() {
     validationError,
   ])
 
-  const availableBatches = useMemo(() => {
-    const allBatches = listing.filterOptions?.batches || []
-    return courseFilter ? allBatches.filter((batch) => batch.courseName === courseFilter) : allBatches
-  }, [courseFilter, listing.filterOptions?.batches])
-
-  const effectiveBatchFilter = availableBatches.some((batch) => batch.batchId === batchFilter)
-    ? batchFilter
-    : ''
+  const statusOptions = useMemo(() => {
+    const unique = new Set(['active'])
+    for (const row of listing.rows) {
+      unique.add(getRowStatus(row))
+    }
+    const others = [...unique]
+      .filter((status) => status !== 'active')
+      .sort((left, right) => formatStatusLabel(left).localeCompare(formatStatusLabel(right)))
+    return ['active', ...others]
+  }, [listing.rows])
 
   const filteredRows = useMemo(() => {
     const query = search.trim().toLocaleLowerCase()
@@ -170,17 +192,17 @@ export default function Reports() {
         || String(row.name || '').toLocaleLowerCase().includes(query)
         || String(row.studentId || '').toLocaleLowerCase().includes(query)
       const matchesCourse = !courseFilter || row.courseName === courseFilter
-      const matchesBatch = !effectiveBatchFilter || row.batchId === effectiveBatchFilter
-      return matchesSearch && matchesCourse && matchesBatch
+      const matchesStatus = !statusFilter || getRowStatus(row) === statusFilter
+      return matchesSearch && matchesCourse && matchesStatus
     })
-  }, [courseFilter, effectiveBatchFilter, listing.rows, search])
+  }, [courseFilter, listing.rows, search, statusFilter])
 
-  const hasFilters = Boolean(search || courseFilter || effectiveBatchFilter || fromDate || toDate)
+  const hasFilters = Boolean(search || courseFilter || statusFilter !== 'active' || fromDate || toDate)
 
   function clearFilters() {
     setSearch('')
     setCourseFilter('')
-    setBatchFilter('')
+    setStatusFilter('active')
     updateParams({ from: '', to: '' })
   }
 
@@ -293,10 +315,7 @@ export default function Reports() {
         <span>Course</span>
         <select
           value={courseFilter}
-          onChange={(event) => {
-            setCourseFilter(event.target.value)
-            setBatchFilter('')
-          }}
+          onChange={(event) => setCourseFilter(event.target.value)}
           aria-label="Filter by course"
         >
           <option value="">All courses</option>
@@ -306,17 +325,15 @@ export default function Reports() {
         </select>
       </label>
       <label>
-        <span>Batch / timeslot</span>
+        <span>Status</span>
         <select
-          value={effectiveBatchFilter}
-          onChange={(event) => setBatchFilter(event.target.value)}
-          aria-label="Filter by batch"
+          value={statusFilter}
+          onChange={(event) => setStatusFilter(event.target.value)}
+          aria-label="Filter by status"
         >
-          <option value="">All batches</option>
-          {availableBatches.map((batch) => (
-            <option key={batch.batchId} value={batch.batchId}>
-              {courseFilter ? batch.timeslot : `${batch.courseName} · ${batch.timeslot}`}
-            </option>
+          <option value="">All statuses</option>
+          {statusOptions.map((status) => (
+            <option key={status} value={status}>{formatStatusLabel(status)}</option>
           ))}
         </select>
       </label>

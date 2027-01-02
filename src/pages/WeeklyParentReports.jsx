@@ -61,7 +61,6 @@ export default function WeeklyParentReports() {
 
   const [search, setSearch] = useState('')
   const [courseFilter, setCourseFilter] = useState('')
-  const [batchFilter, setBatchFilter] = useState('')
   const [statusFilter, setStatusFilter] = useState('')
   const [weekFilter, setWeekFilter] = useState('')
 
@@ -130,12 +129,11 @@ export default function WeeklyParentReports() {
         || String(report.studentName || '').toLocaleLowerCase().includes(query)
         || String(report.studentId || '').toLocaleLowerCase().includes(query)
       const matchesCourse = !courseFilter || report.courseName === courseFilter
-      const matchesBatch = !batchFilter || report.batchId === batchFilter
       const matchesStatus = !statusFilter || report.status === statusFilter
       const matchesWeek = !weekFilter || `${report.weekStartDate}|${report.weekEndDate}` === weekFilter
-      return matchesSearch && matchesCourse && matchesBatch && matchesStatus && matchesWeek
+      return matchesSearch && matchesCourse && matchesStatus && matchesWeek
     })
-  }, [batchFilter, courseFilter, listData.reports, search, statusFilter, weekFilter])
+  }, [courseFilter, listData.reports, search, statusFilter, weekFilter])
 
   const statusCounts = useMemo(() => ({
     total: listData.reports.length,
@@ -320,24 +318,11 @@ export default function WeeklyParentReports() {
         </label>
         <label>
           <span>Course</span>
-          <select value={courseFilter} onChange={(event) => { setCourseFilter(event.target.value); setBatchFilter('') }}>
+          <select value={courseFilter} onChange={(event) => setCourseFilter(event.target.value)}>
             <option value="">All courses</option>
             {listData.filterOptions.courses.map((course) => (
               <option key={course} value={course}>{course}</option>
             ))}
-          </select>
-        </label>
-        <label>
-          <span>Batch</span>
-          <select value={batchFilter} onChange={(event) => setBatchFilter(event.target.value)}>
-            <option value="">All batches</option>
-            {listData.filterOptions.batches
-              .filter((batch) => !courseFilter || batch.courseName === courseFilter)
-              .map((batch) => (
-                <option key={batch.batchId} value={batch.batchId}>
-                  {courseFilter ? batch.timeslot : `${batch.courseName} · ${batch.timeslot}`}
-                </option>
-              ))}
           </select>
         </label>
         <label>

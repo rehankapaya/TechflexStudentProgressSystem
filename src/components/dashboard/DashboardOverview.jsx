@@ -49,7 +49,6 @@ export default function DashboardOverview() {
     from: '',
     to: '',
     courseName: '',
-    batchId: '',
     assessmentType: '',
     reportingWeek: '',
     instructorUid: '',
@@ -88,11 +87,7 @@ export default function DashboardOverview() {
   }, [dateInvalid, filters, refreshTick])
 
   function updateFilter(field, value) {
-    setFilters((current) => {
-      const next = { ...current, [field]: value }
-      if (field === 'courseName') next.batchId = ''
-      return next
-    })
+    setFilters((current) => ({ ...current, [field]: value }))
   }
 
   function clearFilters() {
@@ -100,7 +95,6 @@ export default function DashboardOverview() {
       from: '',
       to: '',
       courseName: '',
-      batchId: '',
       assessmentType: '',
       reportingWeek: '',
       instructorUid: '',
@@ -109,9 +103,6 @@ export default function DashboardOverview() {
 
   const hasActiveFilters = Object.values(filters).some(Boolean)
   const filterOptions = data?.filterOptions || { courses: [], batches: [], assessmentTypes: [], weeks: [], instructors: [] }
-  const availableBatches = filters.courseName
-    ? filterOptions.batches.filter((batch) => batch.courseName === filters.courseName)
-    : filterOptions.batches
 
   const overview = data?.overview
   const assessmentStats = data?.assessmentAnalytics
@@ -156,17 +147,6 @@ export default function DashboardOverview() {
           <select value={filters.courseName} onChange={(e) => updateFilter('courseName', e.target.value)}>
             <option value="">All courses</option>
             {filterOptions.courses.map((course) => <option key={course} value={course}>{course}</option>)}
-          </select>
-        </label>
-        <label>
-          <span>Batch</span>
-          <select value={filters.batchId} onChange={(e) => updateFilter('batchId', e.target.value)}>
-            <option value="">All batches</option>
-            {availableBatches.map((batch) => (
-              <option key={batch.batchId} value={batch.batchId}>
-                {filters.courseName ? batch.timeslot : `${batch.courseName} · ${batch.timeslot}`}
-              </option>
-            ))}
           </select>
         </label>
         <label>
