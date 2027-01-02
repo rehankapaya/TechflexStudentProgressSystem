@@ -6,7 +6,7 @@ import { createPulseAuthorizer } from '../functions-shared/pulse-auth.mjs'
 import { readPortalStudents as readStudentsFromDatabase } from '../functions-shared/student-data.mjs'
 import { createStudentsHandler } from '../functions-shared/students-handler.mjs'
 
-const EXPECTED_PULSE_PROJECT_ID = 'techflex-pulse'
+const EXPECTED_PULSE_PROJECT_ID = 'student-progress-system-71bf3'
 const PORTAL_PROJECT_ID = 'techflexmanagementsystem'
 const PORTAL_DATABASE_URL = 'https://techflexmanagementsystem-default-rtdb.firebaseio.com/'
 
@@ -44,11 +44,11 @@ function getOrInitializeApp(name, projectId, credential, databaseURL) {
 function getPulseApp() {
   const projectId = process.env.PULSE_FIREBASE_PROJECT_ID
   if (projectId !== EXPECTED_PULSE_PROJECT_ID) {
-    throw new Error('PULSE_FIREBASE_PROJECT_ID must be techflex-pulse.')
+    throw new Error(`PULSE_FIREBASE_PROJECT_ID must be ${EXPECTED_PULSE_PROJECT_ID}.`)
   }
 
   const credential = readServiceAccount('PULSE_FIREBASE_SERVICE_ACCOUNT_JSON', projectId)
-  return getOrInitializeApp('techflex-pulse-auth', projectId, credential)
+  return getOrInitializeApp('student-progress-system-auth', projectId, credential)
 }
 
 function getPortalApp() {

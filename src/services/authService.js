@@ -9,7 +9,7 @@ import { auth, db, isFirebaseConfigured } from './firebase'
 
 function ensureFirebaseConfigured() {
   if (!isFirebaseConfigured) {
-    throw new Error('Firebase is not configured. Add the TechFlex Pulse project values to your local .env file.')
+    throw new Error('Configure Firebase with the TechFlex Pulse project values before signing in.')
   }
 }
 

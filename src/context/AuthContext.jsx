@@ -9,13 +9,13 @@ export function AuthProvider({ children }) {
   const [authError, setAuthError] = useState('')
 
   useEffect(() => subscribeToAuth(async (firebaseUser) => {
-    setAuthError('')
     if (!firebaseUser) {
       setUser(null)
       setLoading(false)
       return
     }
 
+    setAuthError('')
     setLoading(true)
     try {
       const profile = await getUserProfile(firebaseUser.uid)
@@ -50,6 +50,7 @@ export function AuthProvider({ children }) {
   const logout = useCallback(async () => {
     await signOutUser()
     setUser(null)
+    setAuthError('')
   }, [])
 
   const resetPassword = useCallback(async (email) => {

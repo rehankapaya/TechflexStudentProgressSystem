@@ -5,7 +5,7 @@ Student Progress & Performance System for TechFlex Institute. Phase 1 provides t
 ## Requirements
 
 - Node.js 24.12.0+ (required by the current Firebase SDK dependency engine range)
-- A separate Firebase project with project ID `techflex-pulse`
+- A separate Firebase project named **STUDENT PROGRESS SYSTEM**, with project ID `student-progress-system-71bf3`
 
 ## Install and run
 
@@ -16,6 +16,8 @@ Student Progress & Performance System for TechFlex Institute. Phase 1 provides t
 5. Validate a production build with `npm run build`; run `npm run lint` for ESLint checks.
 
 The local environment is not checked into source control. The Firebase web API key is a client identifier, not an authorization boundary; access must be constrained by Firebase Security Rules and provider configuration.
+
+For Netlify builds, configure all six `VITE_FIREBASE_*` variables in the site’s build environment from the **STUDENT PROGRESS SYSTEM** Firebase Web app, then trigger a new deploy. In particular, `VITE_FIREBASE_PROJECT_ID` must be exactly `student-progress-system-71bf3`; the client intentionally refuses to initialize Firebase Auth/Firestore if a different project ID is supplied. Netlify’s SPA rewrites in `netlify.toml` serve the app shell for the existing client routes so protected routes can be refreshed directly.
 
 ## User provisioning and authorization
 
@@ -43,7 +45,7 @@ Set these variables in the Netlify site environment (Functions runtime; never pr
 
 | Variable | Required value |
 |---|---|
-| `PULSE_FIREBASE_PROJECT_ID` | `techflex-pulse` |
+| `PULSE_FIREBASE_PROJECT_ID` | `student-progress-system-71bf3` |
 | `PULSE_FIREBASE_SERVICE_ACCOUNT_JSON` | JSON for a service account in the Pulse project that can read Firestore `users/{uid}` profiles |
 | `PORTAL_FIREBASE_SERVICE_ACCOUNT_JSON` | JSON for a service account belonging to `techflexmanagementsystem`, used by the server function to access the portal RTDB |
 | `PORTAL_FIREBASE_DATABASE_URL` | `https://techflexmanagementsystem-default-rtdb.firebaseio.com/` |
