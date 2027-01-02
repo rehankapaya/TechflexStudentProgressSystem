@@ -1,19 +1,94 @@
-import { useState } from 'react'
-import { ClipboardCheck, Info } from 'lucide-react'
+import { useCallback, useEffect, useState } from 'react'
+import { AlertTriangle, RefreshCw } from 'lucide-react'
+import toast from 'react-hot-toast'
 import PageHeader from '../components/common/PageHeader'
-import Button from '../components/common/Button'
+import Loading from '../components/common/Loading'
+import AssessmentEntryForm from '../components/assessments/AssessmentEntryForm'
+import AssessmentPerformance from '../components/assessments/AssessmentPerformance'
+import { fetchAssessmentDashboard, saveAssessment } from '../services/assessmentService'
+import { fetchCoursesAndBatches } from '../services/catalogService'
+
+const EMPTY_CATALOG = { courses: [], batches: [], statusWarnings: [], dataWarnings: [] }
+const EMPTY_DASHBOARD = { assessments: [], results: [] }
 
 export default function Assessments() {
-  const [topics, setTopics] = useState('')
-  const [activities, setActivities] = useState('')
-  return <><PageHeader eyebrow="TEACHING & LEARNING" title="Weekly assessments" description="Prepare a weekly assessment outline for a batch." actions={<span className="status-pill status-neutral">NOT ACTIVE</span>} />
-    <div className="assessment-notice"><Info size={17} /><span>Assessment submission is not enabled in Phase 1. This page is a layout preview; nothing entered here is saved.</span></div>
-    <section className="panel assessment-form"><div className="panel-heading"><div><span className="eyebrow">ASSESSMENT SETUP</span><h2>Assessment details</h2></div><span className="status-pill status-blue">PREVIEW</span></div>
-      <div className="assessment-fields"><label className="field-block"><span>Batch</span><select defaultValue="" disabled><option value="">No batches connected</option></select></label><label className="field-block"><span>Week</span><select defaultValue="" disabled><option value="">Select a week</option></select></label></div>
-      <label className="field-block"><span>Topics covered</span><textarea value={topics} onChange={(event) => setTopics(event.target.value)} placeholder="List the topics covered this week…" rows="3" /></label>
-      <label className="field-block"><span>Practical activities</span><textarea value={activities} onChange={(event) => setActivities(event.target.value)} placeholder="Describe practical work or exercises…" rows="3" /></label>
-      <div className="student-table-placeholder"><div className="table-placeholder-head"><b>Student assessment</b><span>Score · feedback · attendance</span></div><div className="table-placeholder-body"><ClipboardCheck size={19} /><span>Student rows will load after portal integration.</span></div></div>
-      <div className="assessment-submit-row"><small>Draft fields are local only and will be cleared when you leave.</small><Button type="button" disabled title="Assessment submission will be available in a future phase">Submit assessment</Button></div>
-    </section>
+  const [catalog, setCatalog] = useState(EMPTY_CATALOG)
+  const [dashboard, setDashboard] = useState(EMPTY_DASHBOARD)
+  const [loading, setLoading] = useState(true)
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState('')
+
+  const load = useCallback(async () => {
+    setLoading(true)
+    setError('')
+    try {
+      const [sourceData, assessmentData] = await Promise.all([
+        fetchCoursesAndBatches(),
+        fetchAssessmentDashboard(),
+      ])
+      setCatalog(sourceData)
+      setDashboard(assessmentData)
+    } catch (requestError) {
+      setError(requestError.message || 'Unable to load assessment data. Please retry.')
+    } finally {
+      setLoading(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    let active = true
+    Promise.all([fetchCoursesAndBatches(), fetchAssessmentDashboard()])
+      .then(([sourceData, assessmentData]) => {
+        if (active) {
+          setCatalog(sourceData)
+          setDashboard(assessmentData)
+        }
+      })
+      .catch((requestError) => {
+        if (active) setError(requestError.message || 'Unable to load assessment data. Please retry.')
+      })
+      .finally(() => {
+        if (active) setLoading(false)
+      })
+    return () => { active = false }
+  }, [])
+
+  async function createAssessment(payload) {
+    setSaving(true)
+    try {
+      await saveAssessment(payload)
+      toast.success('Assessment and student results saved.')
+      try {
+        setDashboard(await fetchAssessmentDashboard())
+      } catch {
+        toast.error('Assessment saved, but the performance view could not refresh. Use Refresh to retry.')
+      }
+    } catch (saveError) {
+      toast.error(saveError.message || 'Unable to save the assessment. Please retry.')
+      throw saveError
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return <>
+    <PageHeader
+      eyebrow="TEACHING & LEARNING"
+      title="Weekly assessments"
+      description="Create a batch assessment, record student results, and review saved performance over time."
+      actions={<button className="button button-secondary" type="button" onClick={load} disabled={loading || saving}>
+        <RefreshCw size={15} className={loading ? 'spin' : ''} />Refresh
+      </button>}
+    />
+
+    {error ? <section className="panel student-error" role="alert">
+      <div className="empty-illustration"><AlertTriangle size={25} /></div>
+      <h2>Assessment data could not be loaded</h2>
+      <p>{error}</p>
+      <button className="button button-primary" type="button" onClick={load} disabled={loading}>Try again</button>
+    </section> : loading ? <Loading label="Loading assessments and batch roster…" /> : <>
+      <AssessmentEntryForm catalog={catalog} saving={saving} onSubmit={createAssessment} />
+      <AssessmentPerformance dashboard={dashboard} catalog={catalog} />
+    </>}
   </>
 }

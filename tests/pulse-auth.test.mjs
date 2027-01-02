@@ -18,7 +18,7 @@ test('authorizes active admins and instructors from their verified Firestore pro
       },
     })
 
-    await authorize('valid-token')
+    assert.deepEqual(await authorize('valid-token'), { uid: 'pulse-user', role })
     assert.deepEqual(calls, ['verified:valid-token', 'profile:pulse-user'])
   }
 })

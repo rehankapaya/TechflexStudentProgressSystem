@@ -1,15 +1,27 @@
-export async function fetchPulseFunction(functionName, currentUser, resourceName, request = fetch) {
+export async function fetchPulseFunction(
+  functionName,
+  currentUser,
+  resourceName,
+  request = fetch,
+  requestOptions = {},
+) {
   if (!currentUser) {
     const loadingResource = functionName === 'students' ? 'students' : resourceName
     throw new Error(`Sign in to TechFlex Pulse before loading ${loadingResource}.`)
   }
 
   const idToken = await currentUser.getIdToken(true)
-  const response = await request(`/.netlify/functions/${functionName}`, {
-    method: 'GET',
-    headers: { Authorization: `Bearer ${idToken}` },
+  const headers = { Authorization: `Bearer ${idToken}` }
+  const options = {
+    method: requestOptions.method || 'GET',
+    headers,
     credentials: 'same-origin',
-  })
+  }
+  if (requestOptions.body !== undefined) {
+    headers['content-type'] = 'application/json'
+    options.body = JSON.stringify(requestOptions.body)
+  }
+  const response = await request(`/.netlify/functions/${functionName}`, options)
 
   let result
   try {

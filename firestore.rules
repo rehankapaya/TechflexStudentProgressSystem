@@ -24,8 +24,16 @@ service cloud.firestore {
       allow delete: if activeAdmin();
     }
 
-    // Default deny. No student, course, batch, assessment, or report collections
-    // are client-readable until a future phase adds narrowly scoped rules.
+    // Assessment data is accessed only through server functions that verify the Pulse profile.
+    match /assessments/{assessmentId} {
+      allow read, write: if false;
+    }
+
+    match /assessment_results/{resultId} {
+      allow read, write: if false;
+    }
+
+    // Default deny for all other collections.
     match /{document=**} {
       allow read, write: if false;
     }

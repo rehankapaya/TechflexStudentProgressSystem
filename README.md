@@ -29,7 +29,7 @@ Admin and instructor roles are stored in the Firestore profile for Phase 1. Fire
 
 ## Phase 1 boundaries
 
-Dashboard metrics and activity are explicitly marked as preview/demo or shown as unavailable. Assessment submission, report generation, delivery automation, and user self-registration are not implemented.
+Dashboard metrics and activity are explicitly marked as preview/demo or shown as unavailable. Report generation, delivery automation, and user self-registration are not implemented.
 
 ## Phase 2.1: read-only student directory
 
@@ -44,6 +44,20 @@ The Courses and Batches pages call `/.netlify/functions/courses-batches`, which 
 The live schema audit confirmed that course masters are keyed records with `name`, numeric `duration`, and `base_fee`; only `name` and `duration` are returned (financial fields are excluded). Enrollment counts are joined by exact course `name` ↔ `enrolled_courses/*/course_name` value. Student and enrollment source keys are preserved. Batches group by the exact enrollment `course_name` and `timeslot`; their lists retain `sourceStudentKey` and each `sourceEnrollmentKey`. Student `contact` is used as the current contact source in the Students directory.
 
 Active/inactive batch counts use the source student `status` values (`active` and `inactive`); enrollment status is shown separately and is not rewritten. Course eligibility counts require both student status and enrollment `course_status` to be `active`. Current enrollment statuses include `active`, `coursecomplete`, and `dropout`; raw values remain visible. Missing timeslots cannot form a batch and are reported as data notices. The UI provides search/filter, refresh, loading, empty, and retryable error states. No new environment variables or deployment configuration are required.
+
+## Phase 2.3: weekly assessments and performance
+
+The Assessments page gets the current course/batch roster from the read-only Phase 2.2 function and loads/saves assessments through `/.netlify/functions/assessments`. Both functions verify the fresh Pulse ID token and the active `admin`/`instructor` Firestore profile. The assessment function re-reads the selected source course and batch before saving and accepts results only for students with both an active student status and active enrollment status. It writes assessment data only to the Pulse Firestore project; the Management System RTDB remains read-only.
+
+Assessment records are stored in `assessments/{assessmentId}` with `title`, `sourceCourseKey`, `courseName`, `batchId`, `timeslot`, `assessmentDate`, `assessmentType`, `totalMarks`, `description`, `createdBy`, `createdAt`, and `resultCount`. Because the source has no batch master key, `batchId` is the JSON encoding of `[courseName, timeslot]`. Results are stored in `assessment_results/{assessmentId_studentKeyHash}` with `assessmentId`, `sourceStudentKey`, `sourceEnrollmentKey`, `studentId`, `obtainedMarks`, `percentage`, `resultStatus`, `remarks`, `recordedBy`, and `createdAt`. Result document IDs are deterministic per assessment/student to prevent duplicate result creation. Present-result percentages are calculated server-side and rounded to two decimals; absent results store null marks and percentage. No master student, course, or enrollment documents are copied.
+
+Active admins can read all assessments; active instructors can read their own. Both roles can create assessments. Firestore client rules explicitly deny reads and writes to both assessment collections; all access goes through the authorized Netlify function because the Admin SDK bypasses Firestore rules. The default deny rule for other application data remains unchanged.
+
+### Phase 2.3 deployment requirements
+
+No new Netlify environment variables are required. The service account in `PULSE_FIREBASE_SERVICE_ACCOUNT_JSON` must be able to read/create Firestore documents in `student-progress-system-71bf3`. For least privilege, grant it a project-scoped custom IAM role containing `datastore.entities.get`, `datastore.entities.list`, and `datastore.entities.create`; this workflow does not update or delete assessment records. Keep the existing `roles/viewer` grant on `techflexmanagementsystem` for read-only RTDB access. See [Firestore IAM permissions](https://cloud.google.com/firestore/docs/security/iam).
+
+Manual deployment steps: (1) in the Pulse Google Cloud project, create/grant the custom Firestore role above to the service account; (2) in Firebase Console for `student-progress-system-71bf3`, open Firestore Database → Rules and publish the contents of `firestore.rules`; (3) in the Netlify site dashboard, trigger a deploy from the approved branch so the site and `netlify/functions/assessments.mjs` are released together. Keep the existing Netlify environment variables; no new values are required. No deployment was performed during implementation.
 
 ### Netlify configuration
 

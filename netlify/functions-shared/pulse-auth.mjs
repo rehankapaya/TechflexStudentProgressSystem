@@ -33,5 +33,7 @@ export function createPulseAuthorizer({ getAuthClient, getProfile, logger = cons
     if (!profile || profile.isActive !== true || !AUTHORIZED_ROLES.has(profile.role)) {
       throw new HttpError(403, 'An active authorized Pulse profile is required.')
     }
+
+    return { uid: decodedToken.uid, role: profile.role }
   }
 }

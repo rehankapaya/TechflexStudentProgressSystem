@@ -97,3 +97,7 @@ export function authorizePulseUser(idToken) {
 export function getReadOnlyPortalDatabase() {
   return getDatabase(getPortalApp())
 }
+
+export function getPulseFirestore() {
+  return getFirestore(getPulseApp())
+}

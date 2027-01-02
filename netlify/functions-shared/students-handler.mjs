@@ -50,8 +50,8 @@ export function createReadOnlyPortalHandler({
     }
 
     try {
-      await authorize(tokenMatch[1])
-      return response(200, await readData())
+      const user = await authorize(tokenMatch[1])
+      return response(200, await readData(user))
     } catch (error) {
       if (error instanceof HttpError) {
         return response(error.statusCode, { error: error.message })
