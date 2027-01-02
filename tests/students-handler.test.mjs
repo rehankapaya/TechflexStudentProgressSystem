@@ -65,3 +65,40 @@ test('returns explicit authorization errors and masks upstream failures', async 
   assert.equal(response.body.includes('upstream internal detail'), false)
   assert.equal(loggedErrors.length, 1)
 })
+
+test('reports Pulse configuration faults as service errors with safe diagnostic codes', async () => {
+  const loggedErrors = []
+  const handler = createStudentsHandler({
+    authorize: async () => {
+      throw Object.assign(new Error('private configuration details'), {
+        code: 'PULSE_FIREBASE_SERVICE_ACCOUNT_JSON_PROJECT_MISMATCH',
+      })
+    },
+    readStudents: async () => assert.fail('Must not read portal data when Pulse auth is misconfigured'),
+    logger: { error: (...args) => loggedErrors.push(args) },
+  })
+  const response = await handler(validRequest)
+
+  assert.equal(response.statusCode, 503)
+  assert.equal(JSON.parse(response.body).error, 'Pulse authentication service is not configured correctly. Contact an administrator.')
+  assert.equal(response.body.includes('private configuration details'), false)
+  assert.deepEqual(loggedErrors, [[
+    'Student directory request failed.',
+    { code: 'PULSE_FIREBASE_SERVICE_ACCOUNT_JSON_PROJECT_MISMATCH' },
+  ]])
+})
+
+test('returns a safe service error for token-verification infrastructure failures', async () => {
+  const handler = createStudentsHandler({
+    authorize: async () => {
+      throw new HttpError(503, 'Pulse authentication is temporarily unavailable. Contact an administrator.')
+    },
+    readStudents: async () => assert.fail('Must not read portal data when token verification fails'),
+  })
+  const response = await handler(validRequest)
+
+  assert.equal(response.statusCode, 503)
+  assert.deepEqual(JSON.parse(response.body), {
+    error: 'Pulse authentication is temporarily unavailable. Contact an administrator.',
+  })
+})

@@ -51,7 +51,11 @@ export function createStudentsHandler({ authorize, readStudents, logger = consol
         return response(error.statusCode, { error: error.message })
       }
 
-      logger.error('Student directory request failed.', error)
+      const code = typeof error?.code === 'string' ? error.code : 'unknown'
+      logger.error('Student directory request failed.', { code })
+      if (code.startsWith('PULSE_')) {
+        return response(503, { error: 'Pulse authentication service is not configured correctly. Contact an administrator.' })
+      }
       return response(500, { error: 'Unable to load student data. Please retry.' })
     }
   }

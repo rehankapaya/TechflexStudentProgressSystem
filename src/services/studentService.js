@@ -5,7 +5,7 @@ export async function fetchStudents() {
     throw new Error('Sign in to TechFlex Pulse before loading students.')
   }
 
-  const idToken = await auth.currentUser.getIdToken()
+  const idToken = await auth.currentUser.getIdToken(true)
   const response = await fetch('/.netlify/functions/students', {
     method: 'GET',
     headers: { Authorization: `Bearer ${idToken}` },

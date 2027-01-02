@@ -12,22 +12,33 @@ const PORTAL_DATABASE_URL = 'https://techflexmanagementsystem-default-rtdb.fireb
 
 function readServiceAccount(variableName, expectedProjectId) {
   const value = process.env[variableName]
-  if (!value) throw new Error(`${variableName} is not configured.`)
+  if (!value) {
+    throw configurationError(`${variableName}_MISSING`, `${variableName} is not configured.`)
+  }
 
   let serviceAccount
   try {
     serviceAccount = JSON.parse(value)
   } catch {
-    throw new Error(`${variableName} must contain valid service-account JSON.`)
+    throw configurationError(`${variableName}_INVALID_JSON`, `${variableName} must contain valid service-account JSON.`)
   }
 
   if (serviceAccount.project_id !== expectedProjectId
     || !serviceAccount.client_email
     || !serviceAccount.private_key) {
-    throw new Error(`${variableName} must be a service account for ${expectedProjectId}.`)
+    throw configurationError(
+      `${variableName}_PROJECT_MISMATCH`,
+      `${variableName} must be a service account for ${expectedProjectId}.`,
+    )
   }
 
   return serviceAccount
+}
+
+function configurationError(code, message) {
+  const error = new Error(message)
+  error.code = code
+  return error
 }
 
 function getOrInitializeApp(name, projectId, credential, databaseURL) {
@@ -44,7 +55,10 @@ function getOrInitializeApp(name, projectId, credential, databaseURL) {
 function getPulseApp() {
   const projectId = process.env.PULSE_FIREBASE_PROJECT_ID
   if (projectId !== EXPECTED_PULSE_PROJECT_ID) {
-    throw new Error(`PULSE_FIREBASE_PROJECT_ID must be ${EXPECTED_PULSE_PROJECT_ID}.`)
+    throw configurationError(
+      'PULSE_FIREBASE_PROJECT_ID_MISMATCH',
+      `PULSE_FIREBASE_PROJECT_ID must be ${EXPECTED_PULSE_PROJECT_ID}.`,
+    )
   }
 
   const credential = readServiceAccount('PULSE_FIREBASE_SERVICE_ACCOUNT_JSON', projectId)
@@ -66,7 +80,17 @@ async function readPortalStudents() {
 }
 
 const authorizePulseUser = createPulseAuthorizer({
-  verifyIdToken: async (idToken) => getAuth(getPulseApp()).verifyIdToken(idToken),
+  getAuthClient: () => {
+    try {
+      return getAuth(getPulseApp())
+    } catch (error) {
+      if (typeof error?.code === 'string' && error.code.startsWith('PULSE_')) throw error
+      throw configurationError(
+        'PULSE_FIREBASE_ADMIN_INITIALIZATION_FAILED',
+        'Pulse Firebase Admin could not be initialized.',
+      )
+    }
+  },
   getProfile: async (uid) => {
     const snapshot = await getFirestore(getPulseApp()).collection('users').doc(uid).get()
     return snapshot.exists ? snapshot.data() : null
