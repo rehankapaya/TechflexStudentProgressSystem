@@ -46,11 +46,16 @@ Set these variables in the Netlify site environment (Functions runtime; never pr
 | Variable | Required value |
 |---|---|
 | `PULSE_FIREBASE_PROJECT_ID` | `student-progress-system-71bf3` |
-| `PULSE_FIREBASE_SERVICE_ACCOUNT_JSON` | JSON for a service account in the Pulse project that can read Firestore `users/{uid}` profiles |
-| `PORTAL_FIREBASE_SERVICE_ACCOUNT_JSON` | JSON for a service account belonging to `techflexmanagementsystem`, used by the server function to access the portal RTDB |
+| `PULSE_FIREBASE_SERVICE_ACCOUNT_JSON` | One service-account JSON from the Pulse project, with Firestore read access to `users/{uid}` and cross-project read access to the portal project |
 | `PORTAL_FIREBASE_DATABASE_URL` | `https://techflexmanagementsystem-default-rtdb.firebaseio.com/` |
 
-Use separate project credentials. Protect and rotate both private keys; the function validates their project IDs and the portal database URL. The Pulse service account must not be used for portal data, and portal credentials must never be shipped in frontend environment variables. The function code contains no RTDB write operation. Deploy the portal's existing RTDB security rules independently; this change does not modify production Firebase rules.
+The function creates two named Firebase Admin apps with the same parsed Pulse service-account credential: one targets the Pulse project for ID-token verification and Firestore profile reads; the other targets the original portal project and its Realtime Database URL. The credential's `project_id` and `PULSE_FIREBASE_PROJECT_ID` must both be `student-progress-system-71bf3`.
+
+### Required cross-project IAM grant
+
+Before deployment, open **IAM & Admin → IAM** in the original `techflexmanagementsystem` Google Cloud project and grant the service account identified by `client_email` in `PULSE_FIREBASE_SERVICE_ACCOUNT_JSON` the predefined **Viewer** role (`roles/viewer`). Firebase documents this Reader-level role for read-only Admin SDK access to Realtime Database. Do not grant Editor, Owner, or Realtime Database Admin. Viewer is project-scoped and allows reading project resources; this is the documented role, but is broader than database-only access. See [Firebase Admin SDK Realtime Database authentication](https://firebase.google.com/docs/database/admin/start) and [Google Cloud Realtime Database IAM roles](https://cloud.google.com/iam/docs/roles-permissions/firebasedatabase).
+
+The function itself only reads `students`; it contains no RTDB write operation. Deploy the portal's existing RTDB security rules independently; this change does not modify production Firebase rules.
 
 For local function testing, install/use the Netlify CLI (`npm install --global netlify-cli`) and run `npx netlify dev`; it serves the Vite site and Netlify Functions together. `npm run dev` alone serves the frontend but does not emulate Netlify Functions. Run automated unit tests with `npm test`, lint with `npm run lint`, and the frontend production build with `npm run build`.
 

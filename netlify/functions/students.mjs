@@ -2,37 +2,58 @@ import { cert, getApps, initializeApp } from 'firebase-admin/app'
 import { getAuth } from 'firebase-admin/auth'
 import { getDatabase } from 'firebase-admin/database'
 import { getFirestore } from 'firebase-admin/firestore'
+import { createFirebaseAdminApps, PORTAL_DATABASE_URL, PULSE_PROJECT_ID } from '../functions-shared/firebase-admin-apps.mjs'
 import { createPulseAuthorizer } from '../functions-shared/pulse-auth.mjs'
 import { readPortalStudents as readStudentsFromDatabase } from '../functions-shared/student-data.mjs'
 import { createStudentsHandler } from '../functions-shared/students-handler.mjs'
 
-const EXPECTED_PULSE_PROJECT_ID = 'student-progress-system-71bf3'
-const PORTAL_PROJECT_ID = 'techflexmanagementsystem'
-const PORTAL_DATABASE_URL = 'https://techflexmanagementsystem-default-rtdb.firebaseio.com/'
+let firebaseAdminApps
 
-function readServiceAccount(variableName, expectedProjectId) {
-  const value = process.env[variableName]
+function getFirebaseAdminApps() {
+  if (firebaseAdminApps) return firebaseAdminApps
+
+  const projectId = process.env.PULSE_FIREBASE_PROJECT_ID
+  if (projectId !== PULSE_PROJECT_ID) {
+    throw configurationError(
+      'PULSE_FIREBASE_PROJECT_ID_MISMATCH',
+      `PULSE_FIREBASE_PROJECT_ID must be ${PULSE_PROJECT_ID}.`,
+    )
+  }
+
+  const value = process.env.PULSE_FIREBASE_SERVICE_ACCOUNT_JSON
   if (!value) {
-    throw configurationError(`${variableName}_MISSING`, `${variableName} is not configured.`)
+    throw configurationError(
+      'PULSE_FIREBASE_SERVICE_ACCOUNT_JSON_MISSING',
+      'PULSE_FIREBASE_SERVICE_ACCOUNT_JSON is not configured.',
+    )
   }
 
   let serviceAccount
   try {
     serviceAccount = JSON.parse(value)
   } catch {
-    throw configurationError(`${variableName}_INVALID_JSON`, `${variableName} must contain valid service-account JSON.`)
-  }
-
-  if (serviceAccount.project_id !== expectedProjectId
-    || !serviceAccount.client_email
-    || !serviceAccount.private_key) {
     throw configurationError(
-      `${variableName}_PROJECT_MISMATCH`,
-      `${variableName} must be a service account for ${expectedProjectId}.`,
+      'PULSE_FIREBASE_SERVICE_ACCOUNT_JSON_INVALID_JSON',
+      'PULSE_FIREBASE_SERVICE_ACCOUNT_JSON must contain valid service-account JSON.',
     )
   }
 
-  return serviceAccount
+  if (serviceAccount.project_id !== PULSE_PROJECT_ID
+    || !serviceAccount.client_email
+    || !serviceAccount.private_key) {
+    throw configurationError(
+      'PULSE_FIREBASE_SERVICE_ACCOUNT_JSON_PROJECT_MISMATCH',
+      `PULSE_FIREBASE_SERVICE_ACCOUNT_JSON must be a service account for ${PULSE_PROJECT_ID}.`,
+    )
+  }
+
+  firebaseAdminApps = createFirebaseAdminApps({
+    serviceAccount,
+    createCredential: cert,
+    getApps,
+    initializeApp,
+  })
+  return firebaseAdminApps
 }
 
 function configurationError(code, message) {
@@ -41,28 +62,8 @@ function configurationError(code, message) {
   return error
 }
 
-function getOrInitializeApp(name, projectId, credential, databaseURL) {
-  const existingApp = getApps().find((app) => app.name === name)
-  if (existingApp) return existingApp
-
-  return initializeApp({
-    credential: cert(credential),
-    projectId,
-    ...(databaseURL ? { databaseURL } : {}),
-  }, name)
-}
-
 function getPulseApp() {
-  const projectId = process.env.PULSE_FIREBASE_PROJECT_ID
-  if (projectId !== EXPECTED_PULSE_PROJECT_ID) {
-    throw configurationError(
-      'PULSE_FIREBASE_PROJECT_ID_MISMATCH',
-      `PULSE_FIREBASE_PROJECT_ID must be ${EXPECTED_PULSE_PROJECT_ID}.`,
-    )
-  }
-
-  const credential = readServiceAccount('PULSE_FIREBASE_SERVICE_ACCOUNT_JSON', projectId)
-  return getOrInitializeApp('student-progress-system-auth', projectId, credential)
+  return getFirebaseAdminApps().getPulseApp()
 }
 
 function getPortalApp() {
@@ -71,8 +72,7 @@ function getPortalApp() {
     throw new Error('PORTAL_FIREBASE_DATABASE_URL must point to the TechFlex Management System database.')
   }
 
-  const credential = readServiceAccount('PORTAL_FIREBASE_SERVICE_ACCOUNT_JSON', PORTAL_PROJECT_ID)
-  return getOrInitializeApp('techflex-management-portal', PORTAL_PROJECT_ID, credential, databaseURL)
+  return getFirebaseAdminApps().getPortalApp()
 }
 
 async function readPortalStudents() {
