@@ -5,6 +5,7 @@ import {
   projectProgressEntry,
 } from './student-progress-data.mjs'
 import { HttpError } from './students-handler.mjs'
+import { loadUserDisplayNames, resolveDisplayName } from './user-names.mjs'
 
 const JSON_HEADERS = {
   'content-type': 'application/json; charset=utf-8',
@@ -87,11 +88,18 @@ function parseGetFilters(queryStringParameters = {}) {
 async function handleGet(getFirestore, user, filters) {
   const firestore = getFirestore()
   const collection = firestore.collection('student_progress_entries')
-  const query = user.role === 'admin'
-    ? collection
-    : collection.where('createdBy', '==', user.uid)
-  const snapshot = await query.get()
-  const allEntries = snapshot.docs.map(projectProgressEntry)
+  const [snapshot, userNames] = await Promise.all([
+    collection.get(),
+    loadUserDisplayNames(firestore),
+  ])
+  const allEntries = snapshot.docs.map((doc) => {
+    const entry = projectProgressEntry(doc)
+    return {
+      ...entry,
+      createdByName: resolveDisplayName(userNames, entry.createdBy),
+      updatedByName: entry.updatedBy ? resolveDisplayName(userNames, entry.updatedBy) : null,
+    }
+  })
 
   const entries = allEntries
     .filter((entry) => {
@@ -114,7 +122,7 @@ async function handleGet(getFirestore, user, filters) {
     entries,
     scope: {
       role: user.role,
-      mode: user.role === 'admin' ? 'all' : 'owned-entries',
+      mode: 'shared',
     },
   }
 }

@@ -93,13 +93,14 @@ test('saves unified entries, prevents duplicates, supports PATCH, and enforces i
   })
   assert.equal(dupRes.statusCode, 409)
 
-  // Instructor 2 cannot see or edit Instructor 1's entry.
+  // Instructor 2 can view Instructor 1's entry (shared read) but cannot edit or delete it.
   const inst2List = JSON.parse((await handler({
     httpMethod: 'GET',
     headers: { authorization: 'Bearer inst2' },
     queryStringParameters: {},
   })).body)
-  assert.equal(inst2List.entries.length, 0)
+  assert.equal(inst2List.entries.length, 1)
+  assert.equal(inst2List.scope.mode, 'shared')
   assert.equal((await handler({
     httpMethod: 'PATCH',
     headers: { authorization: 'Bearer inst2' },

@@ -18,6 +18,7 @@ import {
   Users,
 } from 'lucide-react'
 import toast from 'react-hot-toast'
+import { useAuth } from '../context/AuthContext'
 import PageHeader from '../components/common/PageHeader'
 import Loading from '../components/common/Loading'
 import { ASSESSMENT_TYPES } from '../../netlify/functions-shared/assessment-types.mjs'
@@ -66,6 +67,7 @@ function emptyParticipation() {
 }
 
 export default function StudentProgress() {
+  const { user } = useAuth()
   const [catalog, setCatalog] = useState({ courses: [], batches: [] })
   const [savedEntries, setSavedEntries] = useState([])
   const [loading, setLoading] = useState(true)
@@ -765,18 +767,28 @@ export default function StudentProgress() {
                 </label>
               </div>
 
-              {existingIndividualEntry && !editingEntryId && (
-                <div className="student-warning" role="status">
-                  <AlertTriangle size={16} />
-                  <div>
-                    <b>An entry already exists for {activeIndividualTarget.name} on {progressDate}</b>
-                    <span>Saving will update the existing entry instead of creating a duplicate. </span>
-                    <button type="button" className="text-button" onClick={() => loadEntryIntoForm(existingIndividualEntry)}>
-                      Load existing details
-                    </button>
+              {existingIndividualEntry && !editingEntryId && (() => {
+                const ownedByOther = user?.role !== 'admin' && existingIndividualEntry.createdBy !== user?.uid
+                const ownerName = existingIndividualEntry.createdByName || 'another instructor'
+                return (
+                  <div className="student-warning" role="status">
+                    <AlertTriangle size={16} />
+                    <div>
+                      <b>An entry already exists for {activeIndividualTarget.name} on {progressDate} (logged by {ownerName})</b>
+                      {ownedByOther ? (
+                        <span> Only {ownerName} or an admin can edit or delete this entry. Pick another date or view it in the table below.</span>
+                      ) : (
+                        <>
+                          <span> Saving will update the existing entry instead of creating a duplicate. </span>
+                          <button type="button" className="text-button" onClick={() => loadEntryIntoForm(existingIndividualEntry)}>
+                            Load existing details
+                          </button>
+                        </>
+                      )}
+                    </div>
                   </div>
-                </div>
-              )}
+                )
+              })()}
 
               {renderActivitySections(false)}
 
@@ -794,7 +806,8 @@ export default function StudentProgress() {
                     const entryToDelete = editingEntryId
                       ? (savedEntries.find((e) => e.progressEntryId === editingEntryId) || existingIndividualEntry)
                       : existingIndividualEntry
-                    return entryToDelete ? (
+                    const canDeleteTarget = entryToDelete && (user?.role === 'admin' || entryToDelete.createdBy === user?.uid)
+                    return canDeleteTarget ? (
                       <button
                         className="button button-secondary wa-danger-btn"
                         type="button"
@@ -808,7 +821,11 @@ export default function StudentProgress() {
                   <button className="button button-secondary" type="button" onClick={returnToDirectory} disabled={saving || Boolean(deletingId)}>
                     Cancel
                   </button>
-                  <button className="button button-primary" type="submit" disabled={saving || Boolean(deletingId)}>
+                  <button
+                    className="button button-primary"
+                    type="submit"
+                    disabled={saving || Boolean(deletingId) || Boolean(existingIndividualEntry && !editingEntryId && user?.role !== 'admin' && existingIndividualEntry.createdBy !== user?.uid)}
+                  >
                     <Save size={15} /> {saving ? 'Saving…' : (editingEntryId || existingIndividualEntry ? 'Update Progress' : 'Save Progress')}
                   </button>
                 </div>
@@ -1097,12 +1114,17 @@ export default function StudentProgress() {
                     <th>ATTENDANCE</th>
                     <th>ACTIVITIES</th>
                     <th>ASSESSMENT</th>
+                    <th>LOGGED BY</th>
                     <th>ACTIONS</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {filteredHistory.map((entry) => (
-                    <tr key={entry.progressEntryId}>
+                  {filteredHistory.map((entry) => {
+                    const canManage = user?.role === 'admin' || entry.createdBy === user?.uid
+                    const loggedByLabel = entry.createdBy === user?.uid
+                      ? `${entry.createdByName || user?.name || 'You'} (You)`
+                      : (entry.createdByName || 'Instructor')
+                    return <tr key={entry.progressEntryId}>
                       <td className="report-nowrap"><b>{entry.progressDate}</b></td>
                       <td>
                         <div className="student-identity">
@@ -1138,12 +1160,14 @@ export default function StudentProgress() {
                             : <b>{entry.assessmentDetails.obtainedMarks}/{entry.assessmentDetails.totalMarks} ({entry.assessmentDetails.percentage}%)</b>
                         ) : <span className="report-muted">—</span>}
                       </td>
+                      <td className="report-nowrap"><small>{loggedByLabel}</small></td>
                       <td>
                         <div className="wa-step-actions" style={{ flexWrap: 'nowrap' }}>
                           <button
                             className="button button-secondary report-view-button"
                             type="button"
-                            disabled={deletingId === entry.progressEntryId}
+                            disabled={!canManage || deletingId === entry.progressEntryId}
+                            title={canManage ? 'Edit progress entry' : 'Only the creator or an admin can edit this entry'}
                             onClick={() => loadEntryIntoForm(entry)}
                           >
                             <Edit3 size={13} /> Edit
@@ -1151,7 +1175,8 @@ export default function StudentProgress() {
                           <button
                             className="button button-secondary report-view-button wa-danger-btn"
                             type="button"
-                            disabled={deletingId === entry.progressEntryId}
+                            disabled={!canManage || deletingId === entry.progressEntryId}
+                            title={canManage ? 'Delete progress entry' : 'Only the creator or an admin can delete this entry'}
                             aria-label={`Delete progress entry for ${entry.studentNameSnapshot || entry.studentIdSnapshot} on ${entry.progressDate}`}
                             onClick={() => handleDeleteEntry(entry)}
                           >
@@ -1160,7 +1185,7 @@ export default function StudentProgress() {
                         </div>
                       </td>
                     </tr>
-                  ))}
+                  })}
                 </tbody>
               </table>
             </div>

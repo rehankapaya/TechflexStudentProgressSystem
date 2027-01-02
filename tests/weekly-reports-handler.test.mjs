@@ -302,7 +302,7 @@ test('preserves historical snapshot after source student name changes', async ()
   assert.equal(JSON.parse(fetched.body).report.studentName, 'Aisha Khan')
 })
 
-test('enforces instructor scope on generate, preview, read, and update', async () => {
+test('shares read and generation across instructors while protecting edits by owner or admin', async () => {
   const { students, firestore } = makeFixture()
   const handler = createWeeklyReportsHandler({
     authorize: async (token) => (
@@ -314,46 +314,34 @@ test('enforces instructor scope on generate, preview, read, and update', async (
     now: () => new Date('2027-01-07T00:00:00.000Z'),
   })
 
-  // inst-1 can only generate for stu-1 (has inst-1's assessment).
+  // inst-1 generates complete reports combining all instructors' data in the batch.
   const inst1Gen = await handler({
     httpMethod: 'POST',
     headers: { authorization: 'Bearer inst-1' },
     body: JSON.stringify(batchBody),
   })
   const inst1Body = JSON.parse(inst1Gen.body)
-  assert.equal(inst1Body.created, 1)
-  assert.equal(inst1Body.reports[0].sourceStudentKey, 'stu-1')
+  assert.equal(inst1Body.created, 2)
   const inst1ReportId = inst1Body.reports[0].reportId
 
-  // inst-1 targeting stu-2 directly is denied with 403.
-  const deniedTarget = await handler({
-    httpMethod: 'POST',
-    headers: { authorization: 'Bearer inst-1' },
-    body: JSON.stringify({
-      ...batchBody,
-      sourceStudentKey: 'stu-2',
-      sourceEnrollmentKey: 'enr-2',
-    }),
-  })
-  assert.equal(deniedTarget.statusCode, 403)
-
-  // inst-2 cannot read or edit inst-1's report.
+  // inst-2 can read inst-1's report and see it in listing, preventing duplicate generation.
   assert.equal((await handler({
     httpMethod: 'GET',
     headers: { authorization: 'Bearer inst-2' },
     queryStringParameters: { reportId: inst1ReportId },
-  })).statusCode, 403)
+  })).statusCode, 200)
+  const inst2List = JSON.parse((await handler({
+    httpMethod: 'GET',
+    headers: { authorization: 'Bearer inst-2' },
+    queryStringParameters: {},
+  })).body)
+  assert.equal(inst2List.reports.length, 2)
+  assert.equal(inst2List.scope.mode, 'shared')
+
+  // inst-2 cannot edit inst-1's draft/generated report.
   assert.equal((await handler({
     httpMethod: 'PATCH',
     headers: { authorization: 'Bearer inst-2' },
     body: JSON.stringify({ reportId: inst1ReportId, instructorFeedback: 'Hijack' }),
   })).statusCode, 403)
-
-  // inst-2 listing does not include inst-1's report.
-  const inst2List = await handler({
-    httpMethod: 'GET',
-    headers: { authorization: 'Bearer inst-2' },
-    queryStringParameters: {},
-  })
-  assert.equal(JSON.parse(inst2List.body).reports.length, 0)
 })

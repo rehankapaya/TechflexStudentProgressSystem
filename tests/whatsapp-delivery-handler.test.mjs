@@ -138,8 +138,8 @@ test('GET listing shows only approved reports, masks parent phone, and enforces 
     queryStringParameters: {},
   })
   const instBody = JSON.parse(instRes.body)
-  assert.equal(instBody.rows.length, 1)
-  assert.equal(instBody.rows[0].reportId, 'wpr_approved_1')
+  assert.equal(instBody.rows.length, 2) // shared view prevents duplicate WhatsApp sends
+  assert.equal(instBody.scope.mode, 'shared')
 })
 
 test('full manual WhatsApp delivery lifecycle, link hashing, revocation, retry, and report sent sync', async () => {
@@ -203,19 +203,19 @@ test('full manual WhatsApp delivery lifecycle, link hashing, revocation, retry, 
   assert.equal((await post('inst1', { action: 'confirm_sent', reportId: 'wpr_approved_1' })).statusCode, 409)
 })
 
-test('blocks instructor access to another instructor report and rejects invalid phone numbers', async () => {
+test('allows shared access to approved reports while rejecting invalid phone numbers', async () => {
   const store = createFakeStore([otherInstructorReport])
   const handler = makeHandler(store, {
     admin: { uid: 'admin-1', role: 'admin' },
     inst1: { uid: 'inst-1', role: 'instructor' },
   })
 
-  const denied = await handler({
+  const instInvalidPhone = await handler({
     httpMethod: 'POST',
     headers: { authorization: 'Bearer inst1' },
     body: JSON.stringify({ action: 'prepare_whatsapp', reportId: 'wpr_other_1' }),
   })
-  assert.equal(denied.statusCode, 403)
+  assert.equal(instInvalidPhone.statusCode, 400)
 
   const invalidPhone = await handler({
     httpMethod: 'POST',

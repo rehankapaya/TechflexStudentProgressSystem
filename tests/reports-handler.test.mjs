@@ -189,7 +189,7 @@ test('admin listing reads all assessments and returns student progress without p
   assert.deepEqual(queries[2], ['assessment_results', 'assessmentId', 'in', ['a-1', 'a-2']])
 })
 
-test('instructor individual report queries only student results and enforces ownership on server', async () => {
+test('instructor individual report reads shared combined data across instructors', async () => {
   const queries = []
   const handler = createReportsHandler({
     authorize: async () => ({ uid: 'inst-1', role: 'instructor' }),
@@ -206,18 +206,20 @@ test('instructor individual report queries only student results and enforces own
   assert.equal(allowed.statusCode, 200)
   assert.equal(allowedBody.performance.averagePercentage, 90)
   assert.equal(allowedBody.student.contact, undefined)
+  assert.equal(allowedBody.scope.mode, 'shared')
   assert.deepEqual(queries, [
     ['assessment_results', 'sourceStudentKey', '==', 'stu-1'],
     ['student_progress_entries', 'sourceStudentKey', '==', 'stu-1'],
     ['getAll', ['a-1']],
   ])
 
-  const denied = await handler({
+  const otherStudent = await handler({
     httpMethod: 'GET',
     headers: { authorization: 'Bearer inst-token' },
     queryStringParameters: { sourceStudentKey: 'stu-2', sourceEnrollmentKey: 'enr-2' },
   })
-  assert.equal(denied.statusCode, 403)
+  assert.equal(otherStudent.statusCode, 200)
+  assert.equal(JSON.parse(otherStudent.body).performance.averagePercentage, 80)
 })
 
 test('returns 404 before querying Firestore when student or enrollment is missing', async () => {
@@ -314,16 +316,21 @@ test('instructor listing includes students with non-assessment unified progress 
   })
   const uzanBody = JSON.parse(uzanRes.body)
   assert.equal(uzanRes.statusCode, 200)
-  assert.equal(uzanBody.rows.length, 1)
-  assert.equal(uzanBody.rows[0].sourceStudentKey, 'stu-1')
-  assert.equal(uzanBody.rows[0].totalAssessments, 0)
-  assert.equal(uzanBody.rows[0].progressEntriesCount, 1)
-  assert.equal(uzanBody.rows[0].averagePercentage, null)
+  assert.equal(uzanBody.scope.mode, 'shared')
+  assert.equal(uzanBody.rows.length, 2)
+  const stu1Row = uzanBody.rows.find((row) => row.sourceStudentKey === 'stu-1')
+  assert.equal(stu1Row.totalAssessments, 0)
+  assert.equal(stu1Row.progressEntriesCount, 1)
+  assert.equal(stu1Row.averagePercentage, null)
 
   const otherRes = await otherHandler({
     httpMethod: 'GET',
     headers: { authorization: 'Bearer other' },
     queryStringParameters: { from: '2026-12-28', to: '2027-01-01' },
   })
-  assert.equal(JSON.parse(otherRes.body).rows.length, 0)
+  const otherBody = JSON.parse(otherRes.body)
+  assert.equal(otherRes.statusCode, 200)
+  assert.equal(otherBody.scope.mode, 'shared')
+  const matched = otherBody.rows.find((row) => row.sourceStudentKey === 'stu-1')
+  assert.equal(matched.progressEntriesCount, 1)
 })

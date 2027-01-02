@@ -240,10 +240,10 @@ export default function WhatsAppDelivery() {
       <span><b>Free Click-to-Chat workflow:</b> {MANUAL_WORKFLOW_INSTRUCTION}</span>
     </div>
 
-    {data.scope?.mode === 'owned-reports' && !loading && !error && (
+    {data.scope?.mode === 'shared' && !loading && !error && (
       <div className="report-scope-note" role="status">
         <UserCheck size={16} />
-        <span>Showing only approved reports within your instructor scope (assessments you created).</span>
+        <span>Shared delivery board — everyone sees who already opened or manually confirmed WhatsApp reports to prevent double-sending.</span>
       </div>
     )}
 
@@ -411,7 +411,17 @@ export default function WhatsAppDelivery() {
                           {row.delivery?.pdfGeneratedAt ? 'Generated' : 'Not yet'}
                         </span>
                       </td>
-                      <td><DeliveryStatusBadge status={row.deliveryStatus} /></td>
+                      <td>
+                        <div className="student-identity">
+                          <DeliveryStatusBadge status={row.deliveryStatus} />
+                          {row.deliveryStatus === 'manually_confirmed' && row.delivery?.confirmedByName && (
+                            <small>Sent by {row.delivery.confirmedByName}</small>
+                          )}
+                          {row.deliveryStatus === 'whatsapp_opened' && row.delivery?.lastOpenedByName && (
+                            <small className="report-latest-absent">Opened by {row.delivery.lastOpenedByName}</small>
+                          )}
+                        </div>
+                      </td>
                       <td>
                         <div className="wa-row-actions">
                           <button

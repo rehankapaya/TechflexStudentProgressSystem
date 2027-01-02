@@ -237,10 +237,10 @@ export default function WeeklyParentReports() {
       </button>}
     />
 
-    {listData.scope?.mode === 'owned-reports' && !loading && !error && (
+    {listData.scope?.mode === 'shared' && !loading && !error && (
       <div className="report-scope-note" role="status">
         <UserCheck size={16} />
-        <span>Showing only reports and eligible students within your instructor scope (progress entries and assessments you created).</span>
+        <span>Shared view — combines progress logged by all instructors so reports stay complete and avoid duplicates.</span>
       </div>
     )}
 
@@ -366,7 +366,12 @@ export default function WeeklyParentReports() {
                   <td className="report-nowrap">
                     <b>{report.performanceSummary?.displayAverage || 'Not enough assessment data'}</b>
                   </td>
-                  <td><ReportStatusBadge status={report.status} /></td>
+                  <td>
+                    <div className="student-identity">
+                      <ReportStatusBadge status={report.status} />
+                      {report.createdByName && <small>By {report.createdByName}</small>}
+                    </div>
+                  </td>
                   <td>
                     <div className="wa-step-actions" style={{ flexWrap: 'nowrap' }}>
                       <button

@@ -334,10 +334,10 @@ export default function Reports() {
 
     <SourceWarnings statusWarnings={listing.statusWarnings} dataWarnings={listing.dataWarnings} />
 
-    {listing.scope?.mode === 'owned-assessments' && !loading && !error && (
+    {listing.scope?.mode === 'shared' && !loading && !error && (
       <div className="report-scope-note" role="status">
         <UserCheck size={16} />
-        <span>Showing only students and progress records within your instructor scope (entries and assessments you created).</span>
+        <span>Shared view — combining progress entries and assessments from all instructors.</span>
       </div>
     )}
 

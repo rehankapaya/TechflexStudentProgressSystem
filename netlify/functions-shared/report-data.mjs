@@ -258,6 +258,7 @@ export function buildStudentProgressListings({
   unifiedEntries = [],
   dateRange = { from: null, to: null },
   user,
+  sharedView = false,
   statusWarnings = [],
   dataWarnings = [],
   thresholds = PERFORMANCE_THRESHOLDS,
@@ -267,7 +268,8 @@ export function buildStudentProgressListings({
   }
 
   const combinedWarnings = [...dataWarnings]
-  const permittedAssessments = user.role === 'admin'
+  const canViewAll = user.role === 'admin' || sharedView
+  const permittedAssessments = canViewAll
     ? assessments
     : assessments.filter((assessment) => assessment?.createdBy === user.uid)
   const filteredAssessments = permittedAssessments.filter((assessment) => (
@@ -317,7 +319,7 @@ export function buildStudentProgressListings({
     matchedAssessmentIds.add(assessment.id)
   }
 
-  const permittedUnifiedEntries = user.role === 'admin'
+  const permittedUnifiedEntries = canViewAll
     ? unifiedEntries
     : unifiedEntries.filter((entry) => entry?.createdBy === user.uid)
   const unifiedCountByPair = new Map()
@@ -329,7 +331,7 @@ export function buildStudentProgressListings({
     unifiedCountByPair.set(key, (unifiedCountByPair.get(key) || 0) + 1)
   }
 
-  const entriesToList = user.role === 'admin'
+  const entriesToList = canViewAll
     ? [...enrollmentLookup.entries()]
     : [...new Set([...historyByPair.keys(), ...unifiedCountByPair.keys()])]
       .map((key) => [key, enrollmentLookup.get(key)])
@@ -392,7 +394,7 @@ export function buildStudentProgressListings({
     filterOptions: { courses, batches },
     scope: {
       role: user.role,
-      mode: user.role === 'admin' ? 'all' : 'owned-assessments',
+      mode: canViewAll ? (sharedView && user.role === 'instructor' ? 'shared' : 'all') : 'owned-assessments',
     },
     summary: {
       totalStudents: uniqueStudents.size,
@@ -420,6 +422,7 @@ export function buildIndividualStudentReport({
   unifiedEntries = [],
   dateRange = { from: null, to: null },
   user,
+  sharedView = false,
   statusWarnings = [],
   dataWarnings = [],
   thresholds = PERFORMANCE_THRESHOLDS,
@@ -428,6 +431,7 @@ export function buildIndividualStudentReport({
     throw new HttpError(403, 'An active authorized Pulse profile is required.')
   }
 
+  const canViewAll = user.role === 'admin' || sharedView
   const matched = resolveStudentEnrollment(students, sourceStudentKey, sourceEnrollmentKey)
   if (!matched) {
     throw new HttpError(404, 'The requested student or enrollment record was not found.')
@@ -451,17 +455,17 @@ export function buildIndividualStudentReport({
       addWarning(combinedWarnings, 'result referencing missing assessment')
       continue
     }
-    if (user.role === 'instructor' && assessment.createdBy !== user.uid) continue
+    if (!canViewAll && assessment.createdBy !== user.uid) continue
     authorizedPairs.push({ result, assessment })
   }
 
   const authorizedUnifiedEntries = unifiedEntries.filter((entry) => (
     entry?.sourceStudentKey === sourceStudentKey
     && entry?.sourceEnrollmentKey === sourceEnrollmentKey
-    && (user.role === 'admin' || entry.createdBy === user.uid)
+    && (canViewAll || entry.createdBy === user.uid)
   ))
 
-  if (user.role === 'instructor' && authorizedPairs.length === 0 && authorizedUnifiedEntries.length === 0) {
+  if (!canViewAll && authorizedPairs.length === 0 && authorizedUnifiedEntries.length === 0) {
     throw new HttpError(403, 'You do not have permission to view this student progress report.')
   }
 
@@ -502,7 +506,7 @@ export function buildIndividualStudentReport({
     timeline,
     scope: {
       role: user.role,
-      mode: user.role === 'admin' ? 'all' : 'owned-assessments',
+      mode: canViewAll ? (sharedView && user.role === 'instructor' ? 'shared' : 'all') : 'owned-assessments',
     },
     dateRange: {
       from: dateRange?.from || null,

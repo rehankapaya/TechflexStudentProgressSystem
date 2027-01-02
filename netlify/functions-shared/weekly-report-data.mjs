@@ -235,6 +235,7 @@ export function buildWeeklyReportDocument({
   instructorFeedback = '',
   status = 'generated',
   user,
+  sharedView = false,
   thresholds = PERFORMANCE_THRESHOLDS,
   dataWarnings = [],
 }) {
@@ -245,11 +246,12 @@ export function buildWeeklyReportDocument({
     invalid('Reports can only be generated as draft or generated.')
   }
 
+  const canViewAll = user.role === 'admin' || sharedView
   const combinedWarnings = [...dataWarnings]
   const studentUnifiedEntries = unifiedEntries.filter((entry) => (
     entry?.sourceStudentKey === student.sourceStudentKey
     && entry?.sourceEnrollmentKey === enrollment.sourceEnrollmentKey
-    && (user.role === 'admin' || entry.createdBy === user.uid)
+    && (canViewAll || entry.createdBy === user.uid)
     && matchesDateRange(entry.progressDate, { from: weekStartDate, to: weekEndDate })
   ))
   const merged = mergeAssessmentsAndResults({
@@ -272,7 +274,7 @@ export function buildWeeklyReportDocument({
   for (const result of matchingResults) {
     const assessment = assessmentsById.get(result?.assessmentId)
     if (!assessment) continue
-    if (user.role === 'instructor' && assessment.createdBy !== user.uid) continue
+    if (!canViewAll && assessment.createdBy !== user.uid) continue
     if (!matchesDateRange(assessment.assessmentDate, { from: weekStartDate, to: weekEndDate })) continue
     scopedRows.push(evaluateResultEntry(result, assessment, combinedWarnings))
   }
@@ -336,7 +338,8 @@ export function buildWeeklyReportDocument({
   }
 }
 
-export function resolveBatchStudentsForReport(students, request, user, results = [], assessments = [], unifiedEntries = []) {
+export function resolveBatchStudentsForReport(students, request, user, results = [], assessments = [], unifiedEntries = [], options = {}) {
+  const sharedView = options?.sharedView === true
   const matchedCourseAndTimeslot = []
   for (const student of students) {
     if (!Array.isArray(student?.enrollments)) continue
@@ -358,7 +361,7 @@ export function resolveBatchStudentsForReport(students, request, user, results =
     }
   }
 
-  if (user.role === 'instructor') {
+  if (user.role === 'instructor' && !sharedView) {
     const ownedAssessmentIds = new Set(
       assessments.filter((assessment) => assessment?.createdBy === user.uid).map((assessment) => assessment.id),
     )
@@ -444,8 +447,9 @@ export function applyReportUpdate(existing, update, user, changedAtIso) {
   }
 }
 
-export function filterAndSortWeeklyReports(reports, filters = {}, user) {
-  const permitted = user.role === 'admin'
+export function filterAndSortWeeklyReports(reports, filters = {}, user, options = {}) {
+  const sharedView = options?.sharedView === true
+  const permitted = user.role === 'admin' || sharedView
     ? reports
     : reports.filter((report) => report?.createdBy === user.uid)
 

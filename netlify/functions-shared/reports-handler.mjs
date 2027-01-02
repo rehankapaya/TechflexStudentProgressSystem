@@ -62,19 +62,10 @@ async function fetchAssessmentsByIds(firestore, ids) {
 
 async function handleListing(getFirestore, readStudents, user, dateRange) {
   const firestore = getFirestore()
-  const assessmentCollection = firestore.collection('assessments')
-  const assessmentQuery = user.role === 'admin'
-    ? assessmentCollection
-    : assessmentCollection.where('createdBy', '==', user.uid)
-  const unifiedCollection = firestore.collection('student_progress_entries')
-  const unifiedQuery = user.role === 'admin'
-    ? unifiedCollection
-    : unifiedCollection.where('createdBy', '==', user.uid)
-
   const [source, assessmentSnapshot, unifiedSnapshot] = await Promise.all([
     readStudents(),
-    assessmentQuery.get(),
-    unifiedQuery.get(),
+    firestore.collection('assessments').get(),
+    firestore.collection('student_progress_entries').get(),
   ])
   const legacyAssessments = assessmentSnapshot.docs.map(projectAssessment)
   const unifiedEntries = (unifiedSnapshot?.docs || []).map(projectProgressEntry)
@@ -95,6 +86,7 @@ async function handleListing(getFirestore, readStudents, user, dateRange) {
     unifiedEntries,
     dateRange,
     user,
+    sharedView: true,
     statusWarnings: source.statusWarnings || [],
     dataWarnings: source.dataWarnings || [],
   })
@@ -148,6 +140,7 @@ async function handleDetail(getFirestore, readStudents, user, query) {
     unifiedEntries,
     dateRange: query.dateRange,
     user,
+    sharedView: true,
     statusWarnings: source.statusWarnings || [],
     dataWarnings: source.dataWarnings || [],
   })

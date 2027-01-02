@@ -1,4 +1,5 @@
 import { HttpError } from './students-handler.mjs'
+import { loadUserDisplayNames, resolveDisplayName } from './user-names.mjs'
 import { projectWeeklyReport } from './weekly-reports-handler.mjs'
 import {
   canTransitionDeliveryStatus,
@@ -189,15 +190,12 @@ function contactValidationSummary(rawContact) {
   }
 }
 
-async function fetchAuthorizedApprovedReport(firestore, reportId, user) {
+async function fetchAuthorizedApprovedReport(firestore, reportId) {
   const snapshot = await firestore.collection('weekly_parent_reports').doc(reportId).get()
   if (!snapshot?.exists) {
     throw new HttpError(404, 'Weekly parent report not found.')
   }
   const report = projectWeeklyReport(snapshot)
-  if (user.role === 'instructor' && report.createdBy !== user.uid) {
-    throw new HttpError(403, 'You do not have permission to access this weekly report.')
-  }
   if (!['approved', 'sent'].includes(report.status)) {
     throw new HttpError(409, 'Only approved weekly parent reports can be prepared for WhatsApp delivery.')
   }
@@ -338,21 +336,12 @@ async function handleGet(getFirestore, readStudents, user, filters) {
   const deliveryCollection = firestore.collection('whatsapp_delivery_records')
   const linkCollection = firestore.collection('secure_report_links')
 
-  const reportQuery = user.role === 'admin'
-    ? reportCollection
-    : reportCollection.where('createdBy', '==', user.uid)
-  const deliveryQuery = user.role === 'admin'
-    ? deliveryCollection
-    : deliveryCollection.where('createdBy', '==', user.uid)
-  const linkQuery = user.role === 'admin'
-    ? linkCollection
-    : linkCollection.where('createdBy', '==', user.uid)
-
-  const [source, reportsSnap, deliveriesSnap, linksSnap] = await Promise.all([
+  const [source, reportsSnap, deliveriesSnap, linksSnap, userNames] = await Promise.all([
     readStudents(),
-    reportQuery.get(),
-    deliveryQuery.get(),
-    linkQuery.get(),
+    reportCollection.get(),
+    deliveryCollection.get(),
+    linkCollection.get(),
+    loadUserDisplayNames(firestore),
   ])
 
   const contactByStudentKey = new Map(
@@ -361,7 +350,18 @@ async function handleGet(getFirestore, readStudents, user, filters) {
   const deliveriesByReportId = new Map(
     deliveriesSnap.docs.map((doc) => {
       const record = projectDeliveryRecord(doc)
-      return [record.reportId, record]
+      const lastOpenedEvent = [...(record.statusHistory || [])]
+        .reverse()
+        .find((item) => item?.status === 'whatsapp_opened')
+      return [record.reportId, {
+        ...record,
+        confirmedByName: record.confirmedBy ? resolveDisplayName(userNames, record.confirmedBy) : null,
+        lastOpenedByName: lastOpenedEvent?.changedBy ? resolveDisplayName(userNames, lastOpenedEvent.changedBy) : null,
+        statusHistory: (record.statusHistory || []).map((item) => ({
+          ...item,
+          changedByName: item?.changedBy ? resolveDisplayName(userNames, item.changedBy) : null,
+        })),
+      }]
     }),
   )
   const activeLinkByReportId = new Map()
@@ -376,7 +376,13 @@ async function handleGet(getFirestore, readStudents, user, filters) {
   }
 
   const allApprovedReports = reportsSnap.docs
-    .map(projectWeeklyReport)
+    .map((doc) => {
+      const report = projectWeeklyReport(doc)
+      return {
+        ...report,
+        createdByName: resolveDisplayName(userNames, report.createdBy),
+      }
+    })
     .filter((report) => ['approved', 'sent'].includes(report.status))
 
   const rows = allApprovedReports.map((report) => {
@@ -444,7 +450,7 @@ async function handleGet(getFirestore, readStudents, user, filters) {
     filterOptions: { courses, batches, weeks },
     scope: {
       role: user.role,
-      mode: user.role === 'admin' ? 'all' : 'owned-reports',
+      mode: 'shared',
     },
     defaultLinkExpiryDays: DEFAULT_LINK_EXPIRY_DAYS,
   }

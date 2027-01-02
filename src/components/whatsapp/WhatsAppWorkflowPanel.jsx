@@ -329,7 +329,11 @@ export default function WhatsAppWorkflowPanel({ row, onUpdated, onNextInBatch })
           <b>Preview Message &amp; Open WhatsApp</b>
           <small>Uses official wa.me Click-to-Chat URL. Attach the downloaded PDF manually in WhatsApp before sending.</small>
           {messagePreview && <pre className="wa-message-preview">{messagePreview}</pre>}
-          {delivery?.whatsappOpenedAt && <small className="wa-timestamp">Last opened: {formatTimestamp(delivery.whatsappOpenedAt)}</small>}
+          {delivery?.whatsappOpenedAt && (
+            <small className="wa-timestamp">
+              Last opened{delivery.lastOpenedByName ? ` by ${delivery.lastOpenedByName}` : ''}: {formatTimestamp(delivery.whatsappOpenedAt)}
+            </small>
+          )}
         </div>
         <div className="wa-step-actions">
           <button
@@ -361,7 +365,9 @@ export default function WhatsAppWorkflowPanel({ row, onUpdated, onNextInBatch })
           <b>Confirm Manual Sending</b>
           <small>Only click after manually attaching the PDF and pressing Send in WhatsApp. This is NOT API-verified delivery.</small>
           {delivery?.manuallyConfirmedAt && (
-            <small className="wa-timestamp">Manually confirmed: {formatTimestamp(delivery.manuallyConfirmedAt)}</small>
+            <small className="wa-timestamp">
+              Manually confirmed{delivery.confirmedByName ? ` by ${delivery.confirmedByName}` : ''}: {formatTimestamp(delivery.manuallyConfirmedAt)}
+            </small>
           )}
         </div>
         <div className="wa-step-actions">

@@ -4,6 +4,7 @@ import { matchesDateRange } from './report-data.mjs'
 import { isEligibleForProgressTracking } from './student-data.mjs'
 import { projectProgressEntry } from './student-progress-data.mjs'
 import { HttpError } from './students-handler.mjs'
+import { loadUserDisplayNames, resolveDisplayName } from './user-names.mjs'
 import {
   DEFAULT_REPORTING_CONFIG,
   getDefaultReportingPeriod,
@@ -155,13 +156,18 @@ async function handleGet(getFirestore, user, query, reportingConfig, now) {
   const collection = firestore.collection('weekly_parent_reports')
 
   if (query.mode === 'detail') {
-    const snapshot = await collection.doc(query.reportId).get()
+    const [snapshot, userNames] = await Promise.all([
+      collection.doc(query.reportId).get(),
+      loadUserDisplayNames(firestore),
+    ])
     if (!snapshot?.exists) {
       throw new HttpError(404, 'Weekly parent report not found.')
     }
-    const report = projectWeeklyReport(snapshot)
-    if (user.role === 'instructor' && report.createdBy !== user.uid) {
-      throw new HttpError(403, 'You do not have permission to view this weekly report.')
+    const rawReport = projectWeeklyReport(snapshot)
+    const report = {
+      ...rawReport,
+      createdByName: resolveDisplayName(userNames, rawReport.createdBy),
+      approvedByName: rawReport.approvedBy ? resolveDisplayName(userNames, rawReport.approvedBy) : null,
     }
     return {
       report,
@@ -170,19 +176,26 @@ async function handleGet(getFirestore, user, query, reportingConfig, now) {
     }
   }
 
-  const listQuery = user.role === 'admin'
-    ? collection
-    : collection.where('createdBy', '==', user.uid)
-  const snapshot = await listQuery.get()
-  const allReports = snapshot.docs.map(projectWeeklyReport)
-  const reports = filterAndSortWeeklyReports(allReports, query.filters, user)
+  const [snapshot, userNames] = await Promise.all([
+    collection.get(),
+    loadUserDisplayNames(firestore),
+  ])
+  const allReports = snapshot.docs.map((doc) => {
+    const rawReport = projectWeeklyReport(doc)
+    return {
+      ...rawReport,
+      createdByName: resolveDisplayName(userNames, rawReport.createdBy),
+      approvedByName: rawReport.approvedBy ? resolveDisplayName(userNames, rawReport.approvedBy) : null,
+    }
+  })
+  const reports = filterAndSortWeeklyReports(allReports, query.filters, user, { sharedView: true })
 
   return {
     reports,
     filterOptions: buildFilterOptions(allReports),
     scope: {
       role: user.role,
-      mode: user.role === 'admin' ? 'all' : 'owned-reports',
+      mode: 'shared',
     },
     defaultPeriod: getDefaultReportingPeriod(now(), reportingConfig),
     reportingConfig,
@@ -201,32 +214,22 @@ async function handleGenerateOrPreview(getFirestore, readStudents, user, request
   })).filter((student) => student.enrollments.length > 0)
 
   const firestore = getFirestore()
-  const assessmentCollection = firestore.collection('assessments')
-  const assessmentQuery = user.role === 'admin'
-    ? assessmentCollection
-    : assessmentCollection.where('createdBy', '==', user.uid)
-  const unifiedCollection = firestore.collection('student_progress_entries')
-  const unifiedQuery = user.role === 'admin'
-    ? unifiedCollection
-    : unifiedCollection.where('createdBy', '==', user.uid)
-
   const [assessmentSnapshot, unifiedSnapshot] = await Promise.all([
-    assessmentQuery.get(),
-    unifiedQuery.get(),
+    firestore.collection('assessments').get(),
+    firestore.collection('student_progress_entries').get(),
   ])
   const allAssessments = assessmentSnapshot.docs.map(projectAssessment)
   const unifiedEntries = (unifiedSnapshot?.docs || []).map(projectProgressEntry)
 
-  // Match course/timeslot across permitted assessments (period assessments for report content;
-  // all owned assessments for instructor student-scope verification).
+  // Combine all instructors' assessments and unified entries in the period so reports are complete.
   const batchAssessmentIds = allAssessments
     .filter((assessment) => (
       assessment.courseName === request.courseName
       && assessment.timeslot === request.timeslot
-      && (user.role === 'instructor' || matchesDateRange(assessment.assessmentDate, {
+      && matchesDateRange(assessment.assessmentDate, {
         from: request.weekStartDate,
         to: request.weekEndDate,
-      }))
+      })
     ))
     .map((assessment) => assessment.id)
   const results = await fetchResultsForAssessmentIds(firestore, batchAssessmentIds)
@@ -237,7 +240,7 @@ async function handleGenerateOrPreview(getFirestore, readStudents, user, request
     })
   ))
 
-  const targets = resolveBatchStudentsForReport(eligibleStudents, request, user, results, allAssessments, unifiedEntries)
+  const targets = resolveBatchStudentsForReport(eligibleStudents, request, user, results, allAssessments, unifiedEntries, { sharedView: true })
   if (targets.length === 0) {
     if (request.sourceStudentKey && request.sourceEnrollmentKey && user.role === 'instructor') {
       throw new HttpError(403, 'You do not have permission to generate a weekly report for this student.')
@@ -271,6 +274,7 @@ async function handleGenerateOrPreview(getFirestore, readStudents, user, request
       instructorFeedback: feedback,
       status: request.status,
       user,
+      sharedView: true,
     })
   })
 
